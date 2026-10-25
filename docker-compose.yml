@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: campusflow
+      POSTGRES_USER: campusflow
+      POSTGRES_PASSWORD: campusflow_dev
+    ports: ["5432:5432"]
+    volumes: ["campusflow-postgres:/var/lib/postgresql/data"]
+  api:
+    build: ./services/api
+    environment:
+      CAMPUSFLOW_HTTP_ADDR: ":8080"
+      CAMPUSFLOW_DATABASE_URL: postgres://campusflow:campusflow_dev@postgres:5432/campusflow
+    ports: ["8080:8080"]
+    depends_on: [postgres]
+volumes:
+  campusflow-postgres:
