@@ -7,6 +7,11 @@ services:
       POSTGRES_PASSWORD: campusflow_dev
     ports: ["5432:5432"]
     volumes: ["campusflow-postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campusflow -d campusflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   api:
     build: ./services/api
     environment:
