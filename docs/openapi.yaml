@@ -1,0 +1,174 @@
+openapi: 3.0.3
+info:
+  title: CampusFlow API
+  version: 0.1.0
+  description: University operations and resource management API.
+servers:
+  - url: http://localhost:8080/api/v1
+tags:
+  - name: System
+  - name: Users
+  - name: Facilities
+  - name: Scheduling
+  - name: Notifications
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Check API health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthResponse' }
+  /users:
+    get:
+      tags: [Users]
+      summary: List users
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string } }
+        - { name: department_id, in: query, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: User list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserListResponse' }
+    post:
+      tags: [Users]
+      summary: Create a user
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUserRequest' }
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /facilities:
+    get:
+      tags: [Facilities]
+      summary: List facilities
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Facility list
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Facility' } } } }
+    post:
+      tags: [Facilities]
+      summary: Register a facility
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFacilityRequest' }
+      responses:
+        '201': { description: Facility registered }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /schedules/generate:
+    post:
+      tags: [Scheduling]
+      summary: Queue timetable generation
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScheduleGenerationRequest' }
+      responses:
+        '202':
+          description: Generation job queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleJob' }
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List current-user notifications
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: unread_only, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: Notification list }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    BadRequest: { description: Invalid request }
+    Forbidden: { description: Insufficient permissions }
+    Conflict: { description: Resource conflict }
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, example: ok }
+        service: { type: string, example: campusflow-api }
+    User:
+      type: object
+      required: [id, email, full_name, role, active]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { type: string, enum: [super_admin, department_admin, hod, faculty, student, facility_manager] }
+        department_id: { type: integer, format: int64 }
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    CreateUserRequest:
+      type: object
+      required: [email, full_name, role]
+      properties:
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { type: string }
+        department_id: { type: integer, format: int64 }
+    UserResponse:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/User' } }
+    UserListResponse:
+      type: object
+      properties: { data: { type: array, items: { $ref: '#/components/schemas/User' } }, limit: { type: integer }, offset: { type: integer } }
+    Facility:
+      type: object
+      required: [id, name, code, capacity, is_active]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string }
+        capacity: { type: integer, minimum: 1 }
+        is_laboratory: { type: boolean }
+        is_active: { type: boolean }
+    CreateFacilityRequest:
+      type: object
+      required: [name, code, capacity]
+      properties:
+        name: { type: string }
+        code: { type: string }
+        capacity: { type: integer, minimum: 1 }
+        is_laboratory: { type: boolean }
+    ScheduleGenerationRequest:
+      type: object
+      required: [term_id, offerings, slots]
+      properties:
+        term_id: { type: integer, format: int64 }
+        offerings: { type: array, items: { type: object } }
+        slots: { type: array, items: { type: object } }
+    ScheduleJob:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string, enum: [queued, running, completed, failed] }
+        created_at: { type: string, format: date-time }
