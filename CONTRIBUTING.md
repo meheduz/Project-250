@@ -2,11 +2,17 @@
 
 ## Local setup
 
-1. Install Go 1.23, Node.js 22, Docker, and Docker Compose.
-2. Copy `.env.example` to `.env` and adjust local values if needed.
+1. Install Go 1.23, Node.js 22, and Docker.
+2. Copy `.env.example` to `.env`.
 3. Start PostgreSQL with `make db-up`.
-4. Run API tests with `make api-test`.
-5. Run the web type check with `make web-typecheck`.
+4. Install web dependencies with `npm install` in `apps/web`.
+5. Run every check with `make check` (API build and tests, scheduler tests, web type check and tests).
+6. To include the PostgreSQL tests, set `CAMPUSFLOW_TEST_DATABASE_URL` (for example to the Compose database) before `make check`.
+
+## Database changes
+
+- Never edit a migration that has been applied anywhere; add a new `NNN_name.sql` file in `db/migrations`.
+- After changing migrations or files in `services/api/internal/store/queries`, run `make sqlc` and commit the generated code.
 
 ## Change workflow
 
@@ -21,8 +27,6 @@ Use a short imperative subject and a conventional prefix:
 - `docs`: documentation-only change
 - `test`: test coverage
 - `chore`: tooling or maintenance
-
-Each commit should represent a meaningful milestone and should leave the repository understandable to the next contributor.
 
 ## Review checklist
 

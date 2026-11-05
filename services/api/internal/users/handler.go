@@ -1,12 +1,13 @@
 package users
 
 import (
+	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
-	"github.com/gin-gonic/gin"
 )
 
-type Handler struct { service *Service }
+type Handler struct{ service *Service }
+
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
 func (h *Handler) Routes(router *gin.RouterGroup) {
@@ -17,49 +18,84 @@ func (h *Handler) Routes(router *gin.RouterGroup) {
 	router.POST("/users/:id/deactivate", h.deactivate)
 }
 
-func actorRole(c *gin.Context) Role { value, ok := c.Get("role"); if !ok { return "" }; return Role(value.(string)) }
+func actorRole(c *gin.Context) Role {
+	return Role(c.GetString("role"))
+}
 func userID(c *gin.Context) string { return c.Param("id") }
 
 func (h *Handler) list(c *gin.Context) {
 	filter := Filter{Query: c.Query("q"), Role: Role(c.Query("role"))}
 	filter.DepartmentID, _ = strconv.ParseInt(c.Query("department_id"), 10, 64)
-	filter.Limit, _ = strconv.Atoi(c.Query("limit")); filter.Offset, _ = strconv.Atoi(c.Query("offset"))
+	filter.Limit, _ = strconv.Atoi(c.Query("limit"))
+	filter.Offset, _ = strconv.Atoi(c.Query("offset"))
 	users, err := h.service.List(c.Request.Context(), filter)
-	if err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()}); return }
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": users, "limit": filter.Normalize().Limit, "offset": filter.Normalize().Offset})
 }
 
 func (h *Handler) create(c *gin.Context) {
-	var input CreateInput
-	if err := c.ShouldBindJSON(&input); err != nil { c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"}); return }
-	password := c.GetHeader("X-Initial-Password")
-	user, err := h.service.Create(c.Request.Context(), actorRole(c), input, password)
-	if err != nil { writeServiceError(c, err); return }
+	var body struct {
+		CreateInput
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	user, err := h.service.Create(c.Request.Context(), actorRole(c), body.CreateInput, body.Password)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
 	c.JSON(http.StatusCreated, gin.H{"data": user})
 }
 
 func (h *Handler) get(c *gin.Context) {
 	user, err := h.service.Get(c.Request.Context(), userID(c))
-	if err != nil { writeServiceError(c, err); return }
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": user})
 }
 
 func (h *Handler) update(c *gin.Context) {
 	var input UpdateInput
-	if err := c.ShouldBindJSON(&input); err != nil { c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"}); return }
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
 	user, err := h.service.Update(c.Request.Context(), actorRole(c), userID(c), input)
-	if err != nil { writeServiceError(c, err); return }
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": user})
 }
 
 func (h *Handler) deactivate(c *gin.Context) {
 	user, err := h.service.Deactivate(c.Request.Context(), actorRole(c), userID(c))
-	if err != nil { writeServiceError(c, err); return }
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": user})
 }
 
 func writeServiceError(c *gin.Context, err error) {
 	status := http.StatusInternalServerError
-	switch err { case ErrNotFound: status = http.StatusNotFound; case ErrForbidden: status = http.StatusForbidden; case ErrConflict: status = http.StatusConflict; case ErrInvalidUser, ErrEmailRequired, ErrNameRequired, ErrRoleRequired: status = http.StatusBadRequest }
+	switch err {
+	case ErrNotFound:
+		status = http.StatusNotFound
+	case ErrForbidden:
+		status = http.StatusForbidden
+	case ErrConflict:
+		status = http.StatusConflict
+	case ErrInvalidUser, ErrEmailRequired, ErrNameRequired, ErrRoleRequired:
+		status = http.StatusBadRequest
+	}
 	c.JSON(status, gin.H{"error": err.Error()})
 }

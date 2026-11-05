@@ -62,7 +62,7 @@ func TestReservationConflicts(t *testing.T) {
 	if _, err := service.Reserve(ctx, room.ID, "user-2", start.Add(30*time.Minute), end.Add(time.Hour), "meeting"); err != ErrConflict {
 		t.Fatalf("expected conflict, got %v", err)
 	}
-	if !service.Available(room.ID, end, end.Add(time.Hour)) {
+	if ok, err := service.Available(ctx, room.ID, end, end.Add(time.Hour)); err != nil || !ok {
 		t.Fatal("room should be available after reservation")
 	}
 }
@@ -88,16 +88,16 @@ func TestSuitability(t *testing.T) {
 	ctx := context.Background()
 	lab, _ := service.Create(ctx, Input{Name: "Lab", Code: "L-1", Capacity: 30, Laboratory: true})
 	room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 50})
-	if !service.Suitable(lab.ID, 30, true) {
+	if !must(service.Suitable(ctx, lab.ID, 30, true)) {
 		t.Fatal("lab should be suitable")
 	}
-	if service.Suitable(lab.ID, 31, true) {
+	if must(service.Suitable(ctx, lab.ID, 31, true)) {
 		t.Fatal("lab capacity should fail")
 	}
-	if service.Suitable(room.ID, 10, true) {
+	if must(service.Suitable(ctx, room.ID, 10, true)) {
 		t.Fatal("normal room cannot host lab")
 	}
-	if !service.Suitable(room.ID, 10, false) {
+	if !must(service.Suitable(ctx, room.ID, 10, false)) {
 		t.Fatal("normal room should host lecture")
 	}
 }
@@ -111,16 +111,23 @@ func TestReservationQueriesAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(service.Reservations(ctx, room.ID, start.Add(-time.Minute), start.Add(2*time.Hour))) != 1 {
+	if len(must(service.Reservations(ctx, room.ID, start.Add(-time.Minute), start.Add(2*time.Hour)))) != 1 {
 		t.Fatal("reservation query failed")
 	}
 	if err := service.CancelReservation(ctx, reservation.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(service.Reservations(ctx, room.ID, start, start.Add(time.Hour))) != 0 {
+	if len(must(service.Reservations(ctx, room.ID, start, start.Add(time.Hour)))) != 0 {
 		t.Fatal("reservation was not cancelled")
 	}
 	if err := service.CancelReservation(ctx, reservation.ID); err != ErrNotFound {
 		t.Fatal("missing reservation should fail")
 	}
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

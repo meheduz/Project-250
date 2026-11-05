@@ -1,46 +1,105 @@
 openapi: 3.0.3
 info:
   title: CampusFlow API
-  version: 0.1.0
-  description: University operations and resource management API.
+  version: 0.3.0
+  description: |
+    University operations and resource management API.
+    Only the endpoints listed here are implemented. Every endpoint except
+    health, meta and login needs an `Authorization: Bearer <token>` header
+    with a token from `POST /auth/login`.
 servers:
   - url: http://localhost:8080/api/v1
 tags:
   - name: System
+  - name: Auth
   - name: Users
   - name: Facilities
-  - name: Scheduling
-  - name: Notifications
+  - name: Schedules
+security:
+  - bearerAuth: []
 paths:
   /health:
     get:
       tags: [System]
       summary: Check API health
+      security: []
       responses:
         '200':
           description: Service is healthy
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HealthResponse' }
+  /meta:
+    get:
+      tags: [System]
+      summary: API version
+      security: []
+      responses:
+        '200': { description: Version information }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and get a token
+      description: Five failed attempts lock the email for 15 minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { $ref: '#/components/schemas/Token' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { description: Too many failed attempts }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current token
+      responses:
+        '204': { description: Logged out }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user and role
+      responses:
+        '200':
+          description: Current identity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object, properties: { user_id: { type: string }, role: { type: string } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /users:
     get:
       tags: [Users]
       summary: List users
-      security: [{ bearerAuth: [] }]
+      description: Requires role super_admin, department_admin or hod.
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: role, in: query, schema: { type: string } }
         - { name: department_id, in: query, schema: { type: integer, format: int64 } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
       responses:
         '200':
           description: User list
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Users]
       summary: Create a user
-      security: [{ bearerAuth: [] }]
+      description: Requires role super_admin or department_admin.
       requestBody:
         required: true
         content:
@@ -53,12 +112,44 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/UserResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Users]
+      summary: Get a user
+      responses:
+        '200': { description: User, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Users]
+      summary: Update a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUserRequest' }
+      responses:
+        '200': { description: Updated user, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /users/{id}/deactivate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Users]
+      summary: Deactivate a user
+      responses:
+        '200': { description: Deactivated user }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /facilities:
     get:
       tags: [Facilities]
       summary: List facilities
-      security: [{ bearerAuth: [] }]
       responses:
         '200':
           description: Facility list
@@ -68,46 +159,108 @@ paths:
     post:
       tags: [Facilities]
       summary: Register a facility
-      security: [{ bearerAuth: [] }]
+      description: Requires role super_admin, department_admin or facility_manager.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateFacilityRequest' }
       responses:
-        '201': { description: Facility registered }
+        '201': { description: Facility registered, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Facility' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /schedules/generate:
+  /facilities/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Facilities]
+      summary: Get a facility
+      responses:
+        '200': { description: Facility, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Facility' } } } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /facilities/{id}/reservations:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
     post:
-      tags: [Scheduling]
-      summary: Queue timetable generation
-      security: [{ bearerAuth: [] }]
+      tags: [Facilities]
+      summary: Reserve a facility
+      description: The reservation is made for the logged-in user.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ScheduleGenerationRequest' }
+            schema: { $ref: '#/components/schemas/ReservationRequest' }
+      responses:
+        '201': { description: Reserved, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Reservation' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /reservations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      tags: [Facilities]
+      summary: Cancel a reservation
+      description: Allowed for the user who made it and for facility managers.
+      responses:
+        '204': { description: Cancelled }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schedules/jobs:
+    post:
+      tags: [Schedules]
+      summary: Queue a timetable generation job
+      description: |
+        Needs the super_admin, department_admin or hod role and PostgreSQL.
+        The request is checked cheaply here; the scheduler worker solves it later.
+        Poll the job until its status is completed or failed.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/ScheduleRequest' } }
       responses:
         '202':
-          description: Generation job queued
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ScheduleJob' }
-  /notifications:
+          description: Queued
+          headers: { Location: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleJobResponse' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: Request body larger than 8 MiB }
+        '503': { description: No database configured }
     get:
-      tags: [Notifications]
-      summary: List current-user notifications
-      security: [{ bearerAuth: [] }]
+      tags: [Schedules]
+      summary: List timetable generation jobs, newest first
       parameters:
-        - { name: unread_only, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
       responses:
-        '200': { description: Notification list }
+        '200':
+          description: Jobs (without results)
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/ScheduleJob' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: No database configured }
+  /schedules/jobs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Schedules]
+      summary: Get a job, with its timetable once completed
+      responses:
+        '200':
+          description: Job
+          content: { application/json: { schema: { $ref: '#/components/schemas/ScheduleJobResponse' } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: No database configured }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
   responses:
     BadRequest: { description: Invalid request }
+    Unauthorized: { description: Missing, invalid or expired token }
     Forbidden: { description: Insufficient permissions }
+    NotFound: { description: Not found }
     Conflict: { description: Resource conflict }
   schemas:
     HealthResponse:
@@ -116,25 +269,48 @@ components:
       properties:
         status: { type: string, example: ok }
         service: { type: string, example: campusflow-api }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    Token:
+      type: object
+      properties:
+        token: { type: string, description: Signed JWT }
+        user_id: { type: string }
+        role: { type: string }
+        expires_at: { type: string, format: date-time }
     User:
       type: object
       required: [id, email, full_name, role, active]
       properties:
-        id: { type: string, format: uuid }
+        id: { type: string }
         email: { type: string, format: email }
         full_name: { type: string }
         role: { type: string, enum: [super_admin, department_admin, hod, faculty, student, facility_manager] }
         department_id: { type: integer, format: int64 }
         active: { type: boolean }
         created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CreateUserRequest:
       type: object
-      required: [email, full_name, role]
+      required: [email, full_name, role, password]
       properties:
         email: { type: string, format: email }
         full_name: { type: string }
+        role: { type: string, enum: [super_admin, department_admin, hod, faculty, student, facility_manager] }
+        department_id: { type: integer, format: int64 }
+        password: { type: string, format: password, minLength: 8 }
+    UpdateUserRequest:
+      type: object
+      required: [full_name, role]
+      properties:
+        full_name: { type: string }
         role: { type: string }
         department_id: { type: integer, format: int64 }
+        active: { type: boolean }
     UserResponse:
       type: object
       properties: { data: { $ref: '#/components/schemas/User' } }
@@ -159,16 +335,90 @@ components:
         code: { type: string }
         capacity: { type: integer, minimum: 1 }
         is_laboratory: { type: boolean }
-    ScheduleGenerationRequest:
+    ReservationRequest:
       type: object
+      required: [starts_at, ends_at, purpose]
+      properties:
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        purpose: { type: string }
+    Reservation:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        facility_id: { type: integer, format: int64 }
+        reserved_by: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        purpose: { type: string }
+    ScheduleRequest:
+      type: object
+      additionalProperties: false
       required: [term_id, offerings, slots]
       properties:
-        term_id: { type: integer, format: int64 }
-        offerings: { type: array, items: { type: object } }
-        slots: { type: array, items: { type: object } }
+        term_id: { type: integer, format: int64, minimum: 1 }
+        offerings:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            required: [id, faculty_id, section_id, required_slots]
+            properties:
+              id: { type: integer, format: int64 }
+              faculty_id: { type: string }
+              section_id: { type: integer, format: int64 }
+              required_slots: { type: integer, minimum: 1 }
+              students: { type: integer }
+              needs_lab: { type: boolean }
+        slots: { type: array, maxItems: 10000, items: { $ref: '#/components/schemas/Slot' } }
+        rooms:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              capacity: { type: integer }
+              laboratory: { type: boolean }
+        unavailable:
+          type: array
+          maxItems: 10000
+          items:
+            type: object
+            properties:
+              faculty_id: { type: string }
+              weekday: { type: integer }
+              start: { type: integer }
+              end: { type: integer }
+    Slot:
+      type: object
+      properties:
+        weekday: { type: integer }
+        start: { type: integer }
+        end: { type: integer }
+        room_id: { type: integer, format: int64 }
     ScheduleJob:
       type: object
       properties:
         id: { type: integer, format: int64 }
+        term_id: { type: integer, format: int64 }
+        requested_by: { type: string }
         status: { type: string, enum: [queued, running, completed, failed] }
+        error: { type: string, description: Why the job failed }
+        attempts: { type: integer }
+        result:
+          type: object
+          properties:
+            score: { type: integer }
+            assignments:
+              type: array
+              items:
+                type: object
+                properties:
+                  offering_id: { type: integer, format: int64 }
+                  slot: { $ref: '#/components/schemas/Slot' }
         created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ScheduleJobResponse:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/ScheduleJob' } }

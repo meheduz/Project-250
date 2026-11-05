@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -12,6 +11,7 @@ var ErrNotFound = errors.New("facility record not found")
 var ErrDuplicate = errors.New("facility code already exists")
 var ErrInvalid = errors.New("facility record is invalid")
 var ErrConflict = errors.New("facility reservation conflicts with an existing reservation")
+var ErrForbidden = errors.New("not allowed to change this reservation")
 
 type Facility struct {
 	ID         int64  `json:"id"`
@@ -30,148 +30,117 @@ type Reservation struct {
 	Purpose    string    `json:"purpose"`
 }
 type Input struct {
-	Name       string
-	Code       string
-	Capacity   int
-	Laboratory bool
+	Name       string `json:"name"`
+	Code       string `json:"code"`
+	Capacity   int    `json:"capacity"`
+	Laboratory bool   `json:"is_laboratory"`
 }
 
-type Service struct {
-	mu           sync.RWMutex
-	next         int64
-	facilities   map[int64]Facility
-	reservations map[int64]Reservation
-}
+type Service struct{ store Store }
 
-func NewService() *Service {
-	return &Service{facilities: map[int64]Facility{}, reservations: map[int64]Reservation{}}
-}
-func (s *Service) nextID() int64     { s.next++; return s.next }
+// NewService keeps data in memory.
+func NewService() *Service { return NewServiceWithStore(NewMemoryStore()) }
+
+func NewServiceWithStore(store Store) *Service { return &Service{store: store} }
+
 func normalized(value string) string { return strings.TrimSpace(value) }
 
-func (s *Service) Create(_ context.Context, input Input) (Facility, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func cleanInput(input Input) (Input, error) {
 	input.Name, input.Code = normalized(input.Name), strings.ToUpper(normalized(input.Code))
 	if input.Name == "" || len(input.Code) < 2 || input.Capacity <= 0 {
-		return Facility{}, ErrInvalid
+		return Input{}, ErrInvalid
 	}
-	for _, item := range s.facilities {
-		if item.Code == input.Code {
-			return Facility{}, ErrDuplicate
-		}
-	}
-	item := Facility{ID: s.nextID(), Name: input.Name, Code: input.Code, Capacity: input.Capacity, Laboratory: input.Laboratory, Active: true}
-	s.facilities[item.ID] = item
-	return item, nil
-}
-func (s *Service) Get(_ context.Context, id int64) (Facility, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	item, ok := s.facilities[id]
-	if !ok {
-		return Facility{}, ErrNotFound
-	}
-	return item, nil
-}
-func (s *Service) List(_ context.Context) []Facility {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	result := make([]Facility, 0, len(s.facilities))
-	for _, item := range s.facilities {
-		result = append(result, item)
-	}
-	return result
-}
-func (s *Service) Update(_ context.Context, id int64, input Input) (Facility, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	item, ok := s.facilities[id]
-	if !ok {
-		return Facility{}, ErrNotFound
-	}
-	input.Name, input.Code = normalized(input.Name), strings.ToUpper(normalized(input.Code))
-	if input.Name == "" || len(input.Code) < 2 || input.Capacity <= 0 {
-		return Facility{}, ErrInvalid
-	}
-	for otherID, other := range s.facilities {
-		if otherID != id && other.Code == input.Code {
-			return Facility{}, ErrDuplicate
-		}
-	}
-	item.Name, item.Code, item.Capacity, item.Laboratory = input.Name, input.Code, input.Capacity, input.Laboratory
-	s.facilities[id] = item
-	return item, nil
-}
-func (s *Service) Deactivate(_ context.Context, id int64) (Facility, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	item, ok := s.facilities[id]
-	if !ok {
-		return Facility{}, ErrNotFound
-	}
-	item.Active = false
-	s.facilities[id] = item
-	return item, nil
+	return input, nil
 }
 
-func (s *Service) Reserve(_ context.Context, facilityID int64, user string, start, end time.Time, purpose string) (Reservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	facility, ok := s.facilities[facilityID]
-	if !ok {
-		return Reservation{}, ErrNotFound
+func (s *Service) Create(ctx context.Context, input Input) (Facility, error) {
+	input, err := cleanInput(input)
+	if err != nil {
+		return Facility{}, err
+	}
+	return s.store.CreateFacility(ctx, Facility{Name: input.Name, Code: input.Code, Capacity: input.Capacity, Laboratory: input.Laboratory, Active: true})
+}
+
+func (s *Service) Get(ctx context.Context, id int64) (Facility, error) {
+	return s.store.GetFacility(ctx, id)
+}
+
+func (s *Service) List(ctx context.Context) ([]Facility, error) { return s.store.ListFacilities(ctx) }
+
+func (s *Service) Update(ctx context.Context, id int64, input Input) (Facility, error) {
+	input, err := cleanInput(input)
+	if err != nil {
+		return Facility{}, err
+	}
+	item, err := s.store.GetFacility(ctx, id)
+	if err != nil {
+		return Facility{}, err
+	}
+	item.Name, item.Code, item.Capacity, item.Laboratory = input.Name, input.Code, input.Capacity, input.Laboratory
+	return s.store.UpdateFacility(ctx, item)
+}
+
+func (s *Service) Deactivate(ctx context.Context, id int64) (Facility, error) {
+	item, err := s.store.GetFacility(ctx, id)
+	if err != nil {
+		return Facility{}, err
+	}
+	item.Active = false
+	return s.store.UpdateFacility(ctx, item)
+}
+
+func (s *Service) Reserve(ctx context.Context, facilityID int64, user string, start, end time.Time, purpose string) (Reservation, error) {
+	facility, err := s.store.GetFacility(ctx, facilityID)
+	if err != nil {
+		return Reservation{}, err
 	}
 	if !facility.Active || user == "" || normalized(purpose) == "" || !end.After(start) {
 		return Reservation{}, ErrInvalid
 	}
-	for _, existing := range s.reservations {
-		if existing.FacilityID == facilityID && start.Before(existing.EndsAt) && existing.StartsAt.Before(end) {
-			return Reservation{}, ErrConflict
-		}
-	}
-	item := Reservation{ID: s.nextID(), FacilityID: facilityID, ReservedBy: user, StartsAt: start, EndsAt: end, Purpose: normalized(purpose)}
-	s.reservations[item.ID] = item
-	return item, nil
+	return s.store.CreateReservation(ctx, Reservation{FacilityID: facilityID, ReservedBy: user, StartsAt: start, EndsAt: end, Purpose: normalized(purpose)})
 }
 
-func (s *Service) CancelReservation(_ context.Context, id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.reservations[id]; !ok {
-		return ErrNotFound
-	}
-	delete(s.reservations, id)
-	return nil
+func (s *Service) CancelReservation(ctx context.Context, id int64) error {
+	return s.store.DeleteReservation(ctx, id)
 }
-func (s *Service) Reservations(_ context.Context, facilityID int64, from, to time.Time) []Reservation {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	result := []Reservation{}
-	for _, item := range s.reservations {
-		if item.FacilityID == facilityID && item.StartsAt.Before(to) && from.Before(item.EndsAt) {
-			result = append(result, item)
-		}
+
+// CancelReservationBy cancels a reservation if user made it or isManager is set.
+func (s *Service) CancelReservationBy(ctx context.Context, id int64, user string, isManager bool) error {
+	item, err := s.store.GetReservation(ctx, id)
+	if err != nil {
+		return err
 	}
-	return result
+	if !isManager && item.ReservedBy != user {
+		return ErrForbidden
+	}
+	return s.store.DeleteReservation(ctx, id)
 }
-func (s *Service) Available(facilityID int64, start, end time.Time) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	item, ok := s.facilities[facilityID]
-	if !ok || !item.Active || !end.After(start) {
-		return false
-	}
-	for _, reservation := range s.reservations {
-		if reservation.FacilityID == facilityID && start.Before(reservation.EndsAt) && reservation.StartsAt.Before(end) {
-			return false
-		}
-	}
-	return true
+
+func (s *Service) Reservations(ctx context.Context, facilityID int64, from, to time.Time) ([]Reservation, error) {
+	return s.store.ListReservations(ctx, facilityID, from, to)
 }
-func (s *Service) Suitable(facilityID, students int, laboratory bool) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	item, ok := s.facilities[facilityID]
-	return ok && item.Active && item.Capacity >= students && (!laboratory || item.Laboratory)
+
+// Available reports whether the facility is active and free for the period.
+func (s *Service) Available(ctx context.Context, facilityID int64, start, end time.Time) (bool, error) {
+	item, err := s.store.GetFacility(ctx, facilityID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || !item.Active || !end.After(start) {
+		return false, err
+	}
+	booked, err := s.store.ListReservations(ctx, facilityID, start, end)
+	return err == nil && len(booked) == 0, err
+}
+
+// Suitable reports whether the facility is active, big enough and a lab if needed.
+func (s *Service) Suitable(ctx context.Context, facilityID int64, students int, laboratory bool) (bool, error) {
+	item, err := s.store.GetFacility(ctx, facilityID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return item.Active && item.Capacity >= students && (!laboratory || item.Laboratory), nil
 }

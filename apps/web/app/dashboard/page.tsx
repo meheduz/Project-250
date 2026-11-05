@@ -1,6 +1,30 @@
-import { DashboardHeader, MetricCard, ScheduleTable } from "./components";
-import { defaultMetrics, defaultSchedule } from "./types";
+import { DashboardHeader, MetricCard, ScheduleTable, greetingFor } from "./components";
+import type { DashboardMetric, ScheduleItem } from "./types";
 
 export default function DashboardPage() {
-  return <main className="min-h-screen bg-slate-50 px-6 py-10"><div className="mx-auto max-w-7xl"><DashboardHeader name="Administrator" /><section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">{defaultMetrics.map((metric) => <MetricCard key={metric.label} metric={metric} />)}</section><section className="mt-10"><div className="mb-4 flex items-center justify-between"><div><h2 className="text-lg font-semibold text-slate-900">Upcoming schedule</h2><p className="text-sm text-slate-500">The latest published and draft timetable items.</p></div><button className="text-sm font-medium text-indigo-600">View all</button></div><ScheduleTable items={defaultSchedule} /></section></div></main>;
+  // Not connected to the API yet, so there is no data to show.
+  const metrics: DashboardMetric[] = [];
+  const schedule: ScheduleItem[] = [];
+
+  return (
+    <main className="flex-1 px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-7xl">
+        <DashboardHeader greeting={greetingFor(new Date().getHours())} />
+        {metrics.length > 0 ? (
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {metrics.map((metric) => <MetricCard key={metric.label} metric={metric} />)}
+          </section>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">No metrics available.</div>
+        )}
+        <section className="mt-10">
+          <div className="mb-4">
+            <h2 className="text-lg font-semibold text-slate-900">Upcoming schedule</h2>
+            <p className="text-sm text-slate-500">Published and draft timetable items.</p>
+          </div>
+          <ScheduleTable items={schedule} />
+        </section>
+      </div>
+    </main>
+  );
 }
