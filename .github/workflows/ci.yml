@@ -16,6 +16,19 @@ jobs:
     defaults:
       run:
         working-directory: services/api
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CAMPUSFLOW_TEST_DATABASE_URL: postgres://postgres:ci-only-password@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -23,7 +36,12 @@ jobs:
           go-version: '1.23'
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
-      - name: Run tests
+      - name: Check generated database code is up to date
+        uses: sqlc-dev/setup-sqlc@v4
+        with:
+          sqlc-version: '1.31.1'
+      - run: sqlc diff
+      - name: Run tests (including PostgreSQL)
         run: go test ./...
       - name: Build API
         run: go build ./...
@@ -34,6 +52,19 @@ jobs:
     defaults:
       run:
         working-directory: services/scheduler
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CAMPUSFLOW_TEST_DATABASE_URL: postgres://postgres:ci-only-password@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -41,8 +72,15 @@ jobs:
           go-version: '1.23'
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
-      - name: Run tests
+      - name: Check generated database code is up to date
+        uses: sqlc-dev/setup-sqlc@v4
+        with:
+          sqlc-version: '1.31.1'
+      - run: sqlc diff
+      - name: Run tests (including PostgreSQL)
         run: go test ./...
+      - name: Build worker
+        run: go build ./cmd/worker
 
   web:
     name: Web checks
@@ -56,8 +94,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/web/package.json
+          cache-dependency-path: apps/web/package-lock.json
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Type check
         run: npx tsc --noEmit
+      - name: Run tests
+        run: npm test

@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
@@ -9,6 +12,8 @@ import (
 type RouterConfig struct {
 	Version string
 	Now     func() time.Time
+	// Register adds routes under /api/<version>.
+	Register func(api *gin.RouterGroup)
 }
 
 func NewRouter(config RouterConfig) *gin.Engine {
@@ -19,6 +24,8 @@ func NewRouter(config RouterConfig) *gin.Engine {
 		config.Now = time.Now
 	}
 	router := gin.New()
+	// Use the TCP peer address as the client IP; no proxy headers are trusted.
+	_ = router.SetTrustedProxies(nil)
 	router.Use(gin.Recovery(), RequestID(), AccessLog(config.Now))
 	router.GET("/health", Health)
 	api := router.Group("/api/" + config.Version)
@@ -26,13 +33,16 @@ func NewRouter(config RouterConfig) *gin.Engine {
 	api.GET("/meta", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"version": config.Version, "service": "campusflow-api"})
 	})
+	if config.Register != nil {
+		config.Register(api)
+	}
 	return router
 }
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.GetHeader("X-Request-ID")
 		if id == "" {
-			id = "request-generated"
+			id = newRequestID()
 		}
 		c.Set("request_id", id)
 		c.Header("X-Request-ID", id)
@@ -50,10 +60,11 @@ func AccessLog(now func() time.Time) gin.HandlerFunc {
 func JSONError(c *gin.Context, status int, message string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": message, "request_id": c.GetString("request_id")})
 }
-func RequireJSON(c *gin.Context) bool {
-	if c.GetHeader("Content-Type") == "" || c.GetHeader("Content-Type") == "application/json" {
-		return true
+
+func newRequestID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "unknown"
 	}
-	JSONError(c, http.StatusUnsupportedMediaType, "application/json is required")
-	return false
+	return hex.EncodeToString(buf)
 }

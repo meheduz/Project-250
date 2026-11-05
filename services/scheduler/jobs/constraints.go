@@ -76,14 +76,6 @@ func FeasibilityReport(request Request) ConstraintReport {
 }
 func IsFeasible(request Request) bool         { return FeasibilityReport(request).Valid }
 func CountErrors(report ConstraintReport) int { return len(report.Errors) }
-func HasError(report ConstraintReport, expected string) bool {
-	for _, item := range report.Errors {
-		if item == expected {
-			return true
-		}
-	}
-	return false
-}
 func HasRoom(request Request, roomID int64) bool {
 	for _, slot := range request.Slots {
 		if slot.RoomID == roomID {

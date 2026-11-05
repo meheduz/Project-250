@@ -5,6 +5,7 @@ import (
 	"campusflow/services/scheduler/solver"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -23,10 +24,28 @@ const (
 )
 
 type Request struct {
-	TermID    int64
-	Offerings []domain.Offering
-	Slots     []domain.Slot
+	TermID      int64                   `json:"term_id"`
+	Offerings   []domain.Offering       `json:"offerings"`
+	Slots       []domain.Slot           `json:"slots"`
+	Rooms       []domain.Room           `json:"rooms,omitempty"`
+	Unavailable []domain.Unavailability `json:"unavailable,omitempty"`
 }
+
+// Size limits keep one request from tying up a worker or the database.
+const (
+	MaxOfferings   = 2000
+	MaxSlots       = 10000
+	MaxRooms       = 2000
+	MaxUnavailable = 10000
+)
+
+// SolverRequest is the part of the request the solver needs.
+func (r Request) SolverRequest() solver.Request { return r.solverRequest() }
+
+func (r Request) solverRequest() solver.Request {
+	return solver.Request{Offerings: r.Offerings, Slots: r.Slots, Rooms: r.Rooms, Unavailable: r.Unavailable}
+}
+
 type Job struct {
 	ID         int64
 	Request    Request
@@ -116,15 +135,28 @@ func (s *Service) Queue(request Request) (Job, error) {
 	}
 	return s.store.Create(request)
 }
+
+// ValidateRequest checks a request's shape and size without solving it, so
+// it is cheap enough to call while handling an HTTP request.
 func ValidateRequest(request Request) error {
 	if request.TermID <= 0 {
-		return ErrInvalid
+		return fmt.Errorf("%w: term_id is required", ErrInvalid)
 	}
 	if len(request.Offerings) == 0 || len(request.Slots) == 0 {
-		return ErrInvalid
+		return fmt.Errorf("%w: offerings and slots are required", ErrInvalid)
 	}
-	if _, err := solver.GenerateValidated(solver.Request{Offerings: request.Offerings, Slots: request.Slots}); err != nil && !errors.Is(err, solver.ErrNoSolution) {
-		return err
+	if len(request.Offerings) > MaxOfferings || len(request.Slots) > MaxSlots ||
+		len(request.Rooms) > MaxRooms || len(request.Unavailable) > MaxUnavailable {
+		return fmt.Errorf("%w: request is too large", ErrInvalid)
+	}
+	if err := solver.ValidateRequest(request.solverRequest()); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := CheckOfferingDuplicates(request.Offerings); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := CheckSlotDuplicates(request.Slots); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return nil
 }
@@ -138,7 +170,7 @@ func (s *Service) Run(ctx context.Context, id int64) (Job, error) {
 		return s.store.Complete(id, solver.Result{}, ctx.Err())
 	default:
 	}
-	result, runErr := solver.GenerateValidated(solver.Request{Offerings: item.Request.Offerings, Slots: item.Request.Slots})
+	result, runErr := solver.GenerateValidated(item.Request.solverRequest())
 	return s.store.Complete(id, result, runErr)
 }
 func (s *Service) Get(id int64) (Job, error) { return s.store.Get(id) }

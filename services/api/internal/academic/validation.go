@@ -19,10 +19,6 @@ func IsValidCourseTitle(value string) bool {
 func IsValidCredits(value float64) bool  { return value > 0 && value <= 12 }
 func IsValidSemester(value int) bool     { return value >= 1 && value <= 20 }
 func IsValidStudentCount(value int) bool { return value > 0 && value <= 1000 }
-func IsValidAcademicCode(value string) bool {
-	value = NormalizeCode(value)
-	return len(value) >= 2 && len(value) <= 20
-}
 
 type CatalogSummary struct {
 	Departments int
@@ -59,17 +55,4 @@ func (c *Catalog) SectionExists(id int64) bool {
 	defer c.mu.RUnlock()
 	_, ok := c.sections[id]
 	return ok
-}
-
-func ValidateDepartment(name, code string) bool {
-	return IsValidDepartmentName(name) && IsValidAcademicCode(code)
-}
-func ValidateProgram(name, code string) bool {
-	return IsValidProgramName(name) && IsValidAcademicCode(code)
-}
-func ValidateCourse(code, title string, credits float64) bool {
-	return IsValidAcademicCode(code) && IsValidCourseTitle(title) && IsValidCredits(credits)
-}
-func ValidateSection(name string, semester, students int) bool {
-	return NormalizeName(name) != "" && IsValidSemester(semester) && IsValidStudentCount(students)
 }

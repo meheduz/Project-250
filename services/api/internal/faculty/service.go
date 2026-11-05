@@ -41,7 +41,7 @@ func (s *Service) AddProfile(_ context.Context, id, name string, departmentID, m
 	if id == "" || name == "" || departmentID <= 0 || maxHours <= 0 {
 		return Profile{}, ErrInvalid
 	}
-	item := Profile{ID: id, Name: name, DepartmentID: departmentID, MaxHours: maxHours, Windows: []Window{}}
+	item := Profile{ID: id, Name: name, DepartmentID: int64(departmentID), MaxHours: maxHours, Windows: []Window{}}
 	s.profiles[id] = item
 	return item, nil
 }

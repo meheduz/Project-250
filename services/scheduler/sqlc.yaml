@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: ../../db/migrations
+    queries: worker/queries
+    gen:
+      go:
+        package: queuedb
+        out: worker/queuedb
+        sql_package: pgx/v5
