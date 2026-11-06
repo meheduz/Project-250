@@ -21,6 +21,8 @@ type Repository interface {
 	Get(context.Context, string) (User, error)
 	List(context.Context, Filter) ([]User, error)
 	Update(context.Context, string, User, string) (User, error)
+	// SetPassword stores a new hash and bumps the token version.
+	SetPassword(context.Context, string, string) error
 	// FindByEmail returns the user and stored password hash.
 	FindByEmail(context.Context, string) (User, string, error)
 }
@@ -110,6 +112,7 @@ func (r *MemoryRepository) Update(_ context.Context, id string, user User, _ str
 	user.ID = id
 	user.CreatedAt = existing.CreatedAt
 	user.UpdatedAt = time.Now().UTC()
+	user.TokenVersion = existing.TokenVersion
 	r.users[id] = user
 	return user.PublicCopy(), nil
 }
@@ -125,6 +128,19 @@ func (r *MemoryRepository) FindByEmail(_ context.Context, email string) (User, s
 	return User{}, "", ErrNotFound
 }
 
+func (r *MemoryRepository) SetPassword(_ context.Context, id, hash string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	user, ok := r.users[id]
+	if !ok {
+		return ErrNotFound
+	}
+	user.TokenVersion++
+	user.UpdatedAt = time.Now().UTC()
+	r.users[id], r.passwords[id] = user, hash
+	return nil
+}
+
 type Service struct{ repository Repository }
 
 const minPasswordLength = 8
@@ -135,9 +151,12 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("campusflow-timing-guard")
 
 func hashPassword(password string) (string, error) {
 	if len(password) < minPasswordLength {
-		return "", errors.New("password must contain at least eight characters")
+		return "", ErrPasswordTooShort
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		return "", ErrPasswordTooLong
+	}
 	return string(hash), err
 }
 
@@ -157,7 +176,23 @@ func (s *Service) Verify(ctx context.Context, email, password string) (auth.Iden
 	if !user.Active {
 		return auth.Identity{}, auth.ErrInactive
 	}
-	return auth.Identity{UserID: user.ID, Role: string(user.Role)}, nil
+	return auth.Identity{UserID: user.ID, Role: string(user.Role), Version: user.TokenVersion}, nil
+}
+
+// Lookup implements auth.Verifier: it reports the role an account holds now,
+// so deactivation and role changes apply to tokens that were already issued.
+func (s *Service) Lookup(ctx context.Context, userID string) (auth.Identity, error) {
+	user, err := s.repository.Get(ctx, userID)
+	if errors.Is(err, ErrNotFound) {
+		return auth.Identity{}, auth.ErrInvalidCredentials
+	}
+	if err != nil {
+		return auth.Identity{}, err
+	}
+	if !user.Active {
+		return auth.Identity{}, auth.ErrInactive
+	}
+	return auth.Identity{UserID: user.ID, Role: string(user.Role), Version: user.TokenVersion}, nil
 }
 
 // EnsureSuperAdmin creates the first super admin if no user has this email.
@@ -189,6 +224,9 @@ func (s *Service) Create(ctx context.Context, actor Role, input CreateInput, pas
 	if err := input.Validate(); err != nil {
 		return User{}, err
 	}
+	if !CanAssign(actor, input.Role) {
+		return User{}, ErrForbidden
+	}
 	hash, err := hashPassword(password)
 	if err != nil {
 		return User{}, err
@@ -213,7 +251,11 @@ func (s *Service) Update(ctx context.Context, actor Role, id string, input Updat
 	if err != nil {
 		return User{}, err
 	}
-	if !existing.CanBeManagedBy(actor) {
+	if !existing.CanBeManagedBy(actor) || !CanAssign(actor, input.Role) {
+		return User{}, ErrForbidden
+	}
+	// Turning an account on or off needs the same right as deactivating it.
+	if input.Active != nil && *input.Active != existing.Active && !CanDeactivate(actor) {
 		return User{}, ErrForbidden
 	}
 	input = input.Normalize()
@@ -239,4 +281,40 @@ func (s *Service) Deactivate(ctx context.Context, actor Role, id string) (User, 
 	}
 	existing.Active = false
 	return s.repository.Update(ctx, id, existing, "")
+}
+
+// ChangePassword lets a signed-in user replace their own password.
+func (s *Service) ChangePassword(ctx context.Context, id, current, next string) error {
+	user, err := s.repository.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, hash, err := s.repository.FindByEmail(ctx, user.Email)
+	if err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(current)) != nil {
+		return ErrWrongPassword
+	}
+	return s.setPassword(ctx, id, next)
+}
+
+// ResetPassword lets an admin set the password of an account they manage.
+func (s *Service) ResetPassword(ctx context.Context, actor Role, id, next string) error {
+	user, err := s.repository.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !CanDeactivate(actor) || !user.CanBeManagedBy(actor) {
+		return ErrForbidden
+	}
+	return s.setPassword(ctx, id, next)
+}
+
+func (s *Service) setPassword(ctx context.Context, id, password string) error {
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	return s.repository.SetPassword(ctx, id, hash)
 }

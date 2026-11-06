@@ -12,6 +12,12 @@ var ErrDuplicate = errors.New("facility code already exists")
 var ErrInvalid = errors.New("facility record is invalid")
 var ErrConflict = errors.New("facility reservation conflicts with an existing reservation")
 var ErrForbidden = errors.New("not allowed to change this reservation")
+var ErrExamBooking = errors.New("this booking belongs to an exam; cancel the exam instead")
+var ErrPast = errors.New("a booking cannot start in the past")
+
+// pastGrace lets a booking that starts "now" survive clock differences and the
+// time taken to send it.
+const pastGrace = 5 * time.Minute
 
 type Facility struct {
 	ID         int64  `json:"id"`
@@ -97,6 +103,9 @@ func (s *Service) Reserve(ctx context.Context, facilityID int64, user string, st
 	if !facility.Active || user == "" || normalized(purpose) == "" || !end.After(start) {
 		return Reservation{}, ErrInvalid
 	}
+	if start.Before(time.Now().Add(-pastGrace)) {
+		return Reservation{}, ErrPast
+	}
 	return s.store.CreateReservation(ctx, Reservation{FacilityID: facilityID, ReservedBy: user, StartsAt: start, EndsAt: end, Purpose: normalized(purpose)})
 }
 
@@ -105,15 +114,24 @@ func (s *Service) CancelReservation(ctx context.Context, id int64) error {
 }
 
 // CancelReservationBy cancels a reservation if user made it or isManager is set.
-func (s *Service) CancelReservationBy(ctx context.Context, id int64, user string, isManager bool) error {
+func (s *Service) CancelReservationBy(ctx context.Context, id int64, user string, isManager bool) (Reservation, error) {
 	item, err := s.store.GetReservation(ctx, id)
 	if err != nil {
-		return err
+		return Reservation{}, err
 	}
 	if !isManager && item.ReservedBy != user {
-		return ErrForbidden
+		return Reservation{}, ErrForbidden
 	}
-	return s.store.DeleteReservation(ctx, id)
+	return item, s.store.DeleteReservation(ctx, id)
+}
+
+// Edit replaces a facility's details and whether it can be booked.
+func (s *Service) Edit(ctx context.Context, id int64, input Input, active bool) (Facility, error) {
+	input, err := cleanInput(input)
+	if err != nil {
+		return Facility{}, err
+	}
+	return s.store.UpdateFacility(ctx, Facility{ID: id, Name: input.Name, Code: input.Code, Capacity: input.Capacity, Laboratory: input.Laboratory, Active: active})
 }
 
 func (s *Service) Reservations(ctx context.Context, facilityID int64, from, to time.Time) ([]Reservation, error) {

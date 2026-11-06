@@ -142,7 +142,9 @@ func rolesAndOwnership(t *testing.T, c client) {
 		t.Fatalf("faculty listing rooms: %d", code)
 	}
 	path := "/api/v1/facilities/" + itoa(roomID) + "/reservations"
-	code, body = c.do(http.MethodPost, path, faculty, `{"user":"someone-else","starts_at":"2027-01-04T09:00:00Z","ends_at":"2027-01-04T10:00:00Z","purpose":"Lecture"}`)
+	day := time.Now().UTC().Add(48 * time.Hour).Truncate(24 * time.Hour)
+	at := func(offset time.Duration) string { return day.Add(offset).Format(time.RFC3339) }
+	code, body = c.do(http.MethodPost, path, faculty, `{"user":"someone-else","starts_at":"`+at(9*time.Hour)+`","ends_at":"`+at(10*time.Hour)+`","purpose":"Lecture"}`)
 	if code != http.StatusCreated {
 		t.Fatalf("book room: %d %v", code, body)
 	}
@@ -151,6 +153,21 @@ func rolesAndOwnership(t *testing.T, c client) {
 		t.Fatal("booking owner was taken from the request body instead of the token")
 	}
 	reservationPath := "/api/v1/reservations/" + itoa(int(reservation["id"].(float64)))
+
+	code, body = c.do(http.MethodGet, path+"?from="+at(0)+"&to="+at(24*time.Hour), other, "")
+	if list, _ := body["data"].([]any); code != http.StatusOK || len(list) != 1 {
+		t.Fatalf("list reservations: %d %v", code, body)
+	}
+	code, body = c.do(http.MethodGet, path+"?from="+at(720*time.Hour)+"&to="+at(744*time.Hour), other, "")
+	if list, ok := body["data"].([]any); code != http.StatusOK || !ok || len(list) != 0 {
+		t.Fatalf("empty window should give an empty list: %d %v", code, body)
+	}
+	if code, _ := c.do(http.MethodGet, path+"?from=bad", other, ""); code != http.StatusBadRequest {
+		t.Fatalf("bad from: expected 400, got %d", code)
+	}
+	if code, _ := c.do(http.MethodGet, "/api/v1/facilities/999999/reservations", other, ""); code != http.StatusNotFound {
+		t.Fatalf("unknown room: expected 404, got %d", code)
+	}
 
 	// Another faculty member cannot cancel it; the owner can.
 	if code, _ := c.do(http.MethodDelete, reservationPath, other, ""); code != http.StatusForbidden {

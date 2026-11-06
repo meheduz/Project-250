@@ -8,11 +8,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AcademicEvent struct {
+	ID        int64
+	TermID    int64
+	Name      string
+	Kind      string
+	EventDate pgtype.Date
+}
+
 type AcademicTerm struct {
 	ID       int64
 	Name     string
 	StartsOn pgtype.Date
 	EndsOn   pgtype.Date
+}
+
+type AuditLog struct {
+	ID        int64
+	ActorID   pgtype.UUID
+	Method    string
+	Route     string
+	Path      string
+	Status    int32
+	CreatedAt pgtype.Timestamptz
 }
 
 type Course struct {
@@ -39,6 +57,38 @@ type Department struct {
 	Name      string
 	Code      string
 	CreatedAt pgtype.Timestamptz
+	SchoolID  pgtype.Int8
+	Kind      string
+}
+
+type Equipment struct {
+	ID       int64
+	AssetTag string
+	Name     string
+	Category string
+	State    string
+}
+
+type EquipmentLoan struct {
+	ID           int64
+	EquipmentID  int64
+	BorrowerID   pgtype.UUID
+	CheckedOutAt pgtype.Timestamptz
+	DueAt        pgtype.Timestamptz
+	ReturnedAt   pgtype.Timestamptz
+	Note         string
+}
+
+type Exam struct {
+	ID            int64
+	OfferingID    int64
+	SectionID     int64
+	FacilityID    int64
+	ReservationID pgtype.Int8
+	StartsAt      pgtype.Timestamptz
+	EndsAt        pgtype.Timestamptz
+	Status        string
+	CreatedBy     pgtype.UUID
 }
 
 type Facility struct {
@@ -60,12 +110,62 @@ type FacilityReservation struct {
 	Purpose    string
 }
 
+type FacultyAvailability struct {
+	ID          int64
+	UserID      pgtype.UUID
+	Weekday     int16
+	StartMinute int32
+	EndMinute   int32
+}
+
+type FacultyProfile struct {
+	UserID            pgtype.UUID
+	MaxWeeklySessions int32
+}
+
+type LoginFailure struct {
+	Email       string
+	Failures    int32
+	LockedUntil pgtype.Timestamptz
+}
+
+type MaintenanceRequest struct {
+	ID          int64
+	FacilityID  int64
+	ReporterID  pgtype.UUID
+	AssigneeID  pgtype.UUID
+	Title       string
+	Description string
+	Priority    string
+	Status      string
+	Resolution  string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type Notification struct {
+	ID        int64
+	UserID    pgtype.UUID
+	Kind      string
+	Title     string
+	Message   string
+	ReadAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type Program struct {
 	ID           int64
 	DepartmentID int64
 	Name         string
 	Code         string
 	CreatedAt    pgtype.Timestamptz
+	Level        string
+	Semesters    int32
+}
+
+type RevokedToken struct {
+	TokenID   string
+	ExpiresAt pgtype.Timestamptz
 }
 
 type Role struct {
@@ -89,6 +189,18 @@ type ScheduleJob struct {
 	FinishedAt     pgtype.Timestamptz
 }
 
+type School struct {
+	ID   int64
+	Name string
+	Code string
+}
+
+type StudentProfile struct {
+	UserID         pgtype.UUID
+	RegistrationNo string
+	SectionID      int64
+}
+
 type StudentSection struct {
 	ID           int64
 	ProgramID    int64
@@ -96,6 +208,24 @@ type StudentSection struct {
 	Semester     int32
 	StudentCount int32
 	CreatedAt    pgtype.Timestamptz
+	Session      string
+}
+
+type Timetable struct {
+	ID          int64
+	JobID       int64
+	TermID      int64
+	Status      string
+	Sessions    []byte
+	Score       int32
+	CreatedBy   pgtype.UUID
+	ReviewedBy  pgtype.UUID
+	ReviewedAt  pgtype.Timestamptz
+	ReviewNote  pgtype.Text
+	PublishedBy pgtype.UUID
+	PublishedAt pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type TimetableSlot struct {
@@ -117,4 +247,5 @@ type User struct {
 	IsActive     bool
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	TokenVersion int32
 }

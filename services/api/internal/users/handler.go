@@ -1,7 +1,9 @@
 package users
 
 import (
+	"errors"
 	"github.com/gin-gonic/gin"
+	"log"
 	"net/http"
 	"strconv"
 )
@@ -16,6 +18,43 @@ func (h *Handler) Routes(router *gin.RouterGroup) {
 	router.GET("/users/:id", h.get)
 	router.PATCH("/users/:id", h.update)
 	router.POST("/users/:id/deactivate", h.deactivate)
+	router.POST("/users/:id/password", h.resetPassword)
+}
+
+// SelfRoutes serves what any signed-in user may do to their own account.
+func (h *Handler) SelfRoutes(router *gin.RouterGroup) {
+	router.POST("/auth/password", h.changePassword)
+}
+
+func (h *Handler) changePassword(c *gin.Context) {
+	var body struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	if err := h.service.ChangePassword(c.Request.Context(), c.GetString("user_id"), body.Current, body.New); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) resetPassword(c *gin.Context) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	if err := h.service.ResetPassword(c.Request.Context(), actorRole(c), userID(c), body.Password); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func actorRole(c *gin.Context) Role {
@@ -30,7 +69,7 @@ func (h *Handler) list(c *gin.Context) {
 	filter.Offset, _ = strconv.Atoi(c.Query("offset"))
 	users, err := h.service.List(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeServiceError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": users, "limit": filter.Normalize().Limit, "offset": filter.Normalize().Offset})
@@ -87,15 +126,22 @@ func (h *Handler) deactivate(c *gin.Context) {
 
 func writeServiceError(c *gin.Context, err error) {
 	status := http.StatusInternalServerError
-	switch err {
-	case ErrNotFound:
+	switch {
+	case errors.Is(err, ErrNotFound):
 		status = http.StatusNotFound
-	case ErrForbidden:
+	case errors.Is(err, ErrForbidden):
 		status = http.StatusForbidden
-	case ErrConflict:
+	case errors.Is(err, ErrConflict):
 		status = http.StatusConflict
-	case ErrInvalidUser, ErrEmailRequired, ErrNameRequired, ErrRoleRequired:
+	case errors.Is(err, ErrInvalidUser), errors.Is(err, ErrEmailRequired), errors.Is(err, ErrEmailInvalid),
+		errors.Is(err, ErrNameRequired), errors.Is(err, ErrRoleRequired), errors.Is(err, ErrPasswordTooShort),
+		errors.Is(err, ErrPasswordTooLong), errors.Is(err, ErrUnknownDepartment), errors.Is(err, ErrWrongPassword):
 		status = http.StatusBadRequest
 	}
-	c.JSON(status, gin.H{"error": err.Error()})
+	message := err.Error()
+	if status == http.StatusInternalServerError {
+		log.Printf("users: %v", err)
+		message = "internal error"
+	}
+	c.JSON(status, gin.H{"error": message})
 }

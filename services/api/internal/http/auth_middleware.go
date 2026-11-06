@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -16,7 +19,7 @@ const (
 )
 
 type TokenValidator interface {
-	ValidateToken(value string) (auth.Claims, error)
+	ValidateToken(ctx context.Context, value string) (auth.Claims, error)
 }
 
 // Authenticate requires a valid "Authorization: Bearer <token>" header and
@@ -29,9 +32,16 @@ func Authenticate(validator TokenValidator) gin.HandlerFunc {
 			JSONError(c, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		claims, err := validator.ValidateToken(strings.TrimSpace(value))
-		if err != nil {
+		claims, err := validator.ValidateToken(c.Request.Context(), strings.TrimSpace(value))
+		switch {
+		case err == nil:
+		case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrInactive), errors.Is(err, auth.ErrTokenExpired):
 			JSONError(c, http.StatusUnauthorized, "invalid or expired token")
+			return
+		default:
+			// A failed account lookup must not look like a signed-out user.
+			log.Printf("authenticate: %v", err)
+			JSONError(c, http.StatusInternalServerError, "internal error")
 			return
 		}
 		c.Set(ContextUserID, claims.UserID)

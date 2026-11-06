@@ -28,6 +28,8 @@ func (h *Handler) login(c *gin.Context) {
 	token, err := h.service.Login(c.Request.Context(), input)
 	switch {
 	case err == nil:
+		// Lets the audit log say who signed in.
+		c.Set("user_id", token.UserID)
 		c.JSON(http.StatusOK, gin.H{"data": token})
 	case errors.Is(err, ErrLocked):
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, try again later"})
@@ -39,7 +41,7 @@ func (h *Handler) login(c *gin.Context) {
 }
 
 func (h *Handler) logout(c *gin.Context) {
-	if err := h.service.Logout(c.GetString("token")); err != nil {
+	if err := h.service.Logout(c.Request.Context(), c.GetString("token")); err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 		return
 	}

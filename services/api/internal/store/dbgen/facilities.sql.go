@@ -18,19 +18,19 @@ RETURNING id, name, code, capacity, is_laboratory, is_active
 `
 
 type CreateFacilityParams struct {
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
 }
 
 type CreateFacilityRow struct {
-	ID           int64
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
-	IsActive     bool
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
+	IsActive     bool   `json:"is_active"`
 }
 
 func (q *Queries) CreateFacility(ctx context.Context, arg CreateFacilityParams) (CreateFacilityRow, error) {
@@ -59,11 +59,11 @@ RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose
 `
 
 type CreateReservationParams struct {
-	FacilityID int64
-	ReservedBy pgtype.UUID
-	StartsAt   pgtype.Timestamptz
-	EndsAt     pgtype.Timestamptz
-	Purpose    string
+	FacilityID int64              `json:"facility_id"`
+	ReservedBy pgtype.UUID        `json:"reserved_by"`
+	StartsAt   pgtype.Timestamptz `json:"starts_at"`
+	EndsAt     pgtype.Timestamptz `json:"ends_at"`
+	Purpose    string             `json:"purpose"`
 }
 
 func (q *Queries) CreateReservation(ctx context.Context, arg CreateReservationParams) (FacilityReservation, error) {
@@ -103,12 +103,12 @@ SELECT id, name, code, capacity, is_laboratory, is_active FROM facilities WHERE 
 `
 
 type GetFacilityRow struct {
-	ID           int64
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
-	IsActive     bool
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
+	IsActive     bool   `json:"is_active"`
 }
 
 func (q *Queries) GetFacility(ctx context.Context, id int64) (GetFacilityRow, error) {
@@ -148,12 +148,12 @@ SELECT id, name, code, capacity, is_laboratory, is_active FROM facilities ORDER 
 `
 
 type ListFacilitiesRow struct {
-	ID           int64
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
-	IsActive     bool
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
+	IsActive     bool   `json:"is_active"`
 }
 
 func (q *Queries) ListFacilities(ctx context.Context) ([]ListFacilitiesRow, error) {
@@ -191,9 +191,9 @@ ORDER BY starts_at
 `
 
 type ListReservationsParams struct {
-	FacilityID int64
-	Until      pgtype.Timestamptz
-	Since      pgtype.Timestamptz
+	FacilityID int64              `json:"facility_id"`
+	Until      pgtype.Timestamptz `json:"until"`
+	Since      pgtype.Timestamptz `json:"since"`
 }
 
 func (q *Queries) ListReservations(ctx context.Context, arg ListReservationsParams) ([]FacilityReservation, error) {
@@ -241,21 +241,21 @@ RETURNING id, name, code, capacity, is_laboratory, is_active
 `
 
 type UpdateFacilityParams struct {
-	ID           int64
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
-	IsActive     bool
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
+	IsActive     bool   `json:"is_active"`
 }
 
 type UpdateFacilityRow struct {
-	ID           int64
-	Name         string
-	Code         string
-	Capacity     int32
-	IsLaboratory bool
-	IsActive     bool
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+	Capacity     int32  `json:"capacity"`
+	IsLaboratory bool   `json:"is_laboratory"`
+	IsActive     bool   `json:"is_active"`
 }
 
 func (q *Queries) UpdateFacility(ctx context.Context, arg UpdateFacilityParams) (UpdateFacilityRow, error) {

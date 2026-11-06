@@ -72,7 +72,7 @@ func TestStoreReservations(t *testing.T) {
 		ctx := context.Background()
 		room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 20})
 		other, _ := service.Create(ctx, Input{Name: "Other", Code: "R-2", Capacity: 20})
-		start := time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
+		start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 		end := start.Add(time.Hour)
 
 		first, err := service.Reserve(ctx, room.ID, users[0], start, end, "Lecture")
@@ -100,10 +100,10 @@ func TestStoreReservations(t *testing.T) {
 			t.Fatalf("booked time should be unavailable: %v %v", ok, err)
 		}
 
-		if err := service.CancelReservationBy(ctx, first.ID, users[1], false); !errors.Is(err, ErrForbidden) {
+		if _, err := service.CancelReservationBy(ctx, first.ID, users[1], false); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("other user cancelling: got %v", err)
 		}
-		if err := service.CancelReservationBy(ctx, first.ID, users[0], false); err != nil {
+		if _, err := service.CancelReservationBy(ctx, first.ID, users[0], false); err != nil {
 			t.Fatal(err)
 		}
 		if err := service.CancelReservation(ctx, first.ID); !errors.Is(err, ErrNotFound) {
@@ -120,7 +120,7 @@ func TestStoreRejectsConcurrentDoubleBooking(t *testing.T) {
 		service := NewServiceWithStore(store)
 		ctx := context.Background()
 		room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 20})
-		start := time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)
+		start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 
 		const attempts = 20
 		var wg sync.WaitGroup

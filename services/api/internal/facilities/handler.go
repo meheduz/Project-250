@@ -1,13 +1,19 @@
 package facilities
 
 import (
+	"context"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
 	"time"
 )
 
-type Handler struct{ service *Service }
+type Handler struct {
+	service *Service
+	// OnCancel, if set, hears of a booking cancelled by someone other than
+	// its owner.
+	OnCancel func(context.Context, Reservation)
+}
 
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
@@ -24,11 +30,13 @@ func isManager(role string) bool {
 }
 
 // Routes expects router to run the authentication middleware. requireManager
-// guards facility creation.
+// guards creating and changing facilities.
 func (h *Handler) Routes(router *gin.RouterGroup, requireManager gin.HandlerFunc) {
 	router.GET("/facilities", h.list)
 	router.POST("/facilities", requireManager, h.create)
 	router.GET("/facilities/:id", h.get)
+	router.PATCH("/facilities/:id", requireManager, h.update)
+	router.GET("/facilities/:id/reservations", h.reservations)
 	router.POST("/facilities/:id/reservations", h.reserve)
 	router.DELETE("/reservations/:id", h.cancel)
 }
@@ -70,6 +78,77 @@ func (h *Handler) get(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"data": item})
 }
+
+func (h *Handler) update(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		c.JSON(400, gin.H{"error": "invalid id"})
+		return
+	}
+	var body struct {
+		Input
+		Active *bool `json:"is_active" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(400, gin.H{"error": "invalid body"})
+		return
+	}
+	item, err := h.service.Edit(c, id, body.Input, *body.Active)
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": item})
+}
+
+// maxReservationWindow bounds how far apart from and to may be.
+const maxReservationWindow = 366 * 24 * time.Hour
+
+// reservations lists a facility's bookings that overlap [from, to). Both are
+// RFC 3339 times; they default to now and 30 days later.
+func (h *Handler) reservations(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		c.JSON(400, gin.H{"error": "invalid id"})
+		return
+	}
+	from, to := time.Now(), time.Time{}
+	if value := c.Query("from"); value != "" {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			c.JSON(400, gin.H{"error": "from must be an RFC 3339 time"})
+			return
+		}
+		from = parsed
+	}
+	to = from.Add(30 * 24 * time.Hour)
+	if value := c.Query("to"); value != "" {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			c.JSON(400, gin.H{"error": "to must be an RFC 3339 time"})
+			return
+		}
+		to = parsed
+	}
+	if !to.After(from) || to.Sub(from) > maxReservationWindow {
+		c.JSON(400, gin.H{"error": "to must be after from and at most 366 days later"})
+		return
+	}
+	if _, err := h.service.Get(c, id); err != nil {
+		facilityError(c, err)
+		return
+	}
+	items, err := h.service.Reservations(c, id, from, to)
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	if items == nil {
+		items = []Reservation{}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": items})
+}
+
 func (h *Handler) reserve(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -98,9 +177,13 @@ func (h *Handler) cancel(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid id"})
 		return
 	}
-	if err := h.service.CancelReservationBy(c, id, c.GetString("user_id"), isManager(c.GetString("role"))); err != nil {
+	item, err := h.service.CancelReservationBy(c, id, c.GetString("user_id"), isManager(c.GetString("role")))
+	if err != nil {
 		facilityError(c, err)
 		return
+	}
+	if h.OnCancel != nil && item.ReservedBy != c.GetString("user_id") {
+		h.OnCancel(c.Request.Context(), item)
 	}
 	c.Status(http.StatusNoContent)
 }
@@ -110,9 +193,9 @@ func facilityError(c *gin.Context, err error) {
 	switch err {
 	case ErrNotFound:
 		status = 404
-	case ErrDuplicate, ErrConflict:
+	case ErrDuplicate, ErrConflict, ErrExamBooking:
 		status = 409
-	case ErrInvalid:
+	case ErrInvalid, ErrPast:
 		status = 400
 	case ErrForbidden:
 		status = 403
