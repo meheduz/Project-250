@@ -1,8 +1,9 @@
 -- name: RoomUsageReport :many
--- Booked hours per active room inside [since, until).
+-- Booked hours per active room inside [since, until). A room without bookings
+-- still has one joined row; LEAST and GREATEST skip its NULLs, so filter it out.
 SELECT f.id, f.name, f.code,
        COUNT(r.id) AS bookings,
-       COALESCE(SUM(EXTRACT(EPOCH FROM (LEAST(r.ends_at, sqlc.arg(until)::timestamptz) - GREATEST(r.starts_at, sqlc.arg(since)::timestamptz))) / 3600), 0)::float8 AS booked_hours
+       COALESCE(SUM(EXTRACT(EPOCH FROM (LEAST(r.ends_at, sqlc.arg(until)::timestamptz) - GREATEST(r.starts_at, sqlc.arg(since)::timestamptz))) / 3600) FILTER (WHERE r.id IS NOT NULL), 0)::float8 AS booked_hours
 FROM facilities f
 LEFT JOIN facility_reservations r ON r.facility_id = f.id
     AND r.starts_at < sqlc.arg(until)::timestamptz AND r.ends_at > sqlc.arg(since)::timestamptz

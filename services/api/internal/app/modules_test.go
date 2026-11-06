@@ -247,7 +247,23 @@ func TestModules(t *testing.T) {
 
 	// Reports and audit.
 	report := "/reports/rooms?hours_per_day=8&from=" + day(5, 1) + "&to=" + day(5, 2)
-	a.count(report, hod)
+	// One room is booked for two hours; the other has no bookings at all.
+	idle := a.id("/facilities", root, obj{"code": "R-3", "name": "Idle", "capacity": 10})
+	opens := time.Date(year, 5, 1, 13, 0, 0, 0, time.UTC)
+	a.id("/facilities/"+itoa(room)+"/reservations", teacher, obj{"starts_at": opens, "ends_at": opens.Add(2 * time.Hour), "purpose": "Seminar"})
+	booked := map[int]float64{room: 2, idle: 0}
+	rows := a.want(http.StatusOK, http.MethodGet, report, hod, nil)["data"].([]any)
+	if len(rows) != len(booked) {
+		t.Fatalf("room report: %v", rows)
+	}
+	for _, item := range rows {
+		row := item.(obj)
+		hours := booked[int(row["id"].(float64))]
+		// Two days of eight hours are available.
+		if row["booked_hours"] != hours || row["utilization"] != hours/16*100 {
+			t.Fatalf("room report row: %v, want %v booked hours", row, hours)
+		}
+	}
 	a.want(http.StatusBadRequest, http.MethodGet, "/reports/rooms?from=x", hod, nil)
 	a.count("/reports/workload?term_id="+itoa(term), hod)
 	a.count("/reports/maintenance", keeper)
