@@ -18,22 +18,22 @@ RETURNING id, term_id, requested_by, status, result, error, attempts, created_at
 `
 
 type CreateScheduleJobParams struct {
-	TermID      int64
-	RequestedBy pgtype.UUID
-	Request     []byte
+	TermID      int64       `json:"term_id"`
+	RequestedBy pgtype.UUID `json:"requested_by"`
+	Request     []byte      `json:"request"`
 }
 
 type CreateScheduleJobRow struct {
-	ID          int64
-	TermID      int64
-	RequestedBy pgtype.UUID
-	Status      string
-	Result      []byte
-	Error       pgtype.Text
-	Attempts    int32
-	CreatedAt   pgtype.Timestamptz
-	StartedAt   pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
+	ID          int64              `json:"id"`
+	TermID      int64              `json:"term_id"`
+	RequestedBy pgtype.UUID        `json:"requested_by"`
+	Status      string             `json:"status"`
+	Result      []byte             `json:"result"`
+	Error       pgtype.Text        `json:"error"`
+	Attempts    int32              `json:"attempts"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	StartedAt   pgtype.Timestamptz `json:"started_at"`
+	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 }
 
 func (q *Queries) CreateScheduleJob(ctx context.Context, arg CreateScheduleJobParams) (CreateScheduleJobRow, error) {
@@ -60,16 +60,16 @@ FROM schedule_jobs WHERE id = $1
 `
 
 type GetScheduleJobRow struct {
-	ID          int64
-	TermID      int64
-	RequestedBy pgtype.UUID
-	Status      string
-	Result      []byte
-	Error       pgtype.Text
-	Attempts    int32
-	CreatedAt   pgtype.Timestamptz
-	StartedAt   pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
+	ID          int64              `json:"id"`
+	TermID      int64              `json:"term_id"`
+	RequestedBy pgtype.UUID        `json:"requested_by"`
+	Status      string             `json:"status"`
+	Result      []byte             `json:"result"`
+	Error       pgtype.Text        `json:"error"`
+	Attempts    int32              `json:"attempts"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	StartedAt   pgtype.Timestamptz `json:"started_at"`
+	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 }
 
 func (q *Queries) GetScheduleJob(ctx context.Context, id int64) (GetScheduleJobRow, error) {
@@ -98,20 +98,20 @@ LIMIT $2 OFFSET $1
 `
 
 type ListScheduleJobsParams struct {
-	RowOffset int32
-	RowLimit  int32
+	RowOffset int32 `json:"row_offset"`
+	RowLimit  int32 `json:"row_limit"`
 }
 
 type ListScheduleJobsRow struct {
-	ID          int64
-	TermID      int64
-	RequestedBy pgtype.UUID
-	Status      string
-	Error       pgtype.Text
-	Attempts    int32
-	CreatedAt   pgtype.Timestamptz
-	StartedAt   pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
+	ID          int64              `json:"id"`
+	TermID      int64              `json:"term_id"`
+	RequestedBy pgtype.UUID        `json:"requested_by"`
+	Status      string             `json:"status"`
+	Error       pgtype.Text        `json:"error"`
+	Attempts    int32              `json:"attempts"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	StartedAt   pgtype.Timestamptz `json:"started_at"`
+	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 }
 
 func (q *Queries) ListScheduleJobs(ctx context.Context, arg ListScheduleJobsParams) ([]ListScheduleJobsRow, error) {

@@ -50,7 +50,7 @@ func TestReservationConflicts(t *testing.T) {
 	service := NewService()
 	ctx := context.Background()
 	room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 20})
-	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 	end := start.Add(time.Hour)
 	reservation, err := service.Reserve(ctx, room.ID, "user-1", start, end, "lecture")
 	if err != nil {

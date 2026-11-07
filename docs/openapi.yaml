@@ -1,12 +1,15 @@
 openapi: 3.0.3
 info:
   title: CampusFlow API
-  version: 0.3.0
+  version: 0.6.0
   description: |
     University operations and resource management API.
     Only the endpoints listed here are implemented. Every endpoint except
     health, meta and login needs an `Authorization: Bearer <token>` header
-    with a token from `POST /auth/login`.
+    with a token from `POST /auth/login`. Each request checks the account:
+    a deactivated user gets 401, and a role change applies immediately.
+    The academic, faculty, exam, inventory, maintenance, notification, audit
+    and report endpoints exist only when PostgreSQL is configured.
 servers:
   - url: http://localhost:8080/api/v1
 tags:
@@ -15,6 +18,15 @@ tags:
   - name: Users
   - name: Facilities
   - name: Schedules
+  - name: Timetables
+  - name: Academic
+  - name: Faculty
+  - name: Exams
+  - name: Inventory
+  - name: Maintenance
+  - name: Notifications
+  - name: Audit
+  - name: Reports
 security:
   - bearerAuth: []
 paths:
@@ -99,7 +111,9 @@ paths:
     post:
       tags: [Users]
       summary: Create a user
-      description: Requires role super_admin or department_admin.
+      description: >
+        Requires role super_admin or department_admin. A department_admin
+        cannot create super_admin or department_admin accounts.
       requestBody:
         required: true
         content:
@@ -127,6 +141,10 @@ paths:
     patch:
       tags: [Users]
       summary: Update a user
+      description: >
+        A department_admin may manage and assign only roles other than
+        super_admin and department_admin; a hod only faculty and student, and
+        cannot change whether an account is active.
       requestBody:
         required: true
         content:
@@ -134,6 +152,7 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateUserRequest' }
       responses:
         '200': { description: Updated user, content: { application/json: { schema: { $ref: '#/components/schemas/UserResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /users/{id}/deactivate:
@@ -179,13 +198,52 @@ paths:
       responses:
         '200': { description: Facility, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Facility' } } } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Facilities]
+      summary: Update or deactivate a facility
+      description: >-
+        Needs super_admin, department_admin or facility_manager. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code, capacity, is_active]
+              properties:
+                name: { type: string }
+                code: { type: string }
+                capacity: { type: integer }
+                is_laboratory: { type: boolean }
+                is_active: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Facility' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /facilities/{id}/reservations:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Facilities]
+      summary: List a room's reservations in a time window
+      description: Reservations overlapping [from, to). The window defaults to the next 30 days and may span at most 366 days.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Reservations
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Reservation' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Facilities]
       summary: Reserve a facility
-      description: The reservation is made for the logged-in user.
+      description: The reservation is made for the logged-in user and cannot start in the past.
       requestBody:
         required: true
         content:
@@ -202,8 +260,9 @@ paths:
     delete:
       tags: [Facilities]
       summary: Cancel a reservation
-      description: Allowed for the user who made it and for facility managers.
+      description: Allowed for the user who made it and for facility managers. An exam's booking is cancelled through the exam.
       responses:
+        '409': { description: The booking belongs to an exam }
         '204': { description: Cancelled }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -253,6 +312,1180 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { description: No database configured }
+  /timetables:
+    post:
+      tags: [Timetables]
+      summary: Create a draft timetable from a completed job
+      description: Needs the super_admin, department_admin or hod role. Each job can become one timetable.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [job_id], properties: { job_id: { type: integer, format: int64 } } } }
+      responses:
+        '201':
+          description: Draft created
+          content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The job is not completed, or already has a timetable }
+    get:
+      tags: [Timetables]
+      summary: List timetables, newest first, without sessions
+      parameters:
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Timetables
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Timetable' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /timetables/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Timetables]
+      summary: Get a timetable with its sessions
+      responses:
+        '200': { description: Timetable, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /timetables/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Timetables]
+      summary: Approve a draft
+      description: Needs super_admin or department_admin. Only a super admin may approve a draft they created.
+      responses:
+        '200': { description: Approved, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '403': { description: Wrong role, or approving your own draft }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The timetable is not a draft (for example, someone else reviewed it first) }
+  /timetables/{id}/reject:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Timetables]
+      summary: Reject a draft with a note
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object, required: [note], properties: { note: { type: string } } } }
+      responses:
+        '200': { description: Rejected, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '400': { description: The note is missing }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The timetable is not a draft }
+  /timetables/{id}/publish:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Timetables]
+      summary: Publish an approved timetable
+      description: Needs super_admin or department_admin. The timetable previously published for the term is archived in the same transaction.
+      responses:
+        '200': { description: Published, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The timetable is not approved, or another publish for the term won }
+  /terms/{id}/timetable:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Timetables]
+      summary: Get the timetable published for a term
+      description: Any signed-in user.
+      responses:
+        '200': { description: Published timetable, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '404': { description: Nothing is published for the term }
+  /departments:
+    get:
+      tags: [Academic]
+      summary: List departments
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Department' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a department
+      description: >-
+        Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code]
+              properties:
+                name: { type: string }
+                code: { type: string }
+                school_id: { type: integer, format: int64, description: 0 or omitted for none }
+                kind: { type: string, enum: [department, institute], default: department }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Department' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /departments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a department
+      description: >-
+        Needs super_admin or department_admin. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code]
+              properties:
+                name: { type: string }
+                code: { type: string }
+                school_id: { type: integer, format: int64, description: 0 or omitted for none }
+                kind: { type: string, enum: [department, institute], default: department }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Department' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a department
+      description: >-
+        Needs super_admin or department_admin. Fails while other records use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /programs:
+    get:
+      tags: [Academic]
+      summary: List programs
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Program' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a program
+      description: >-
+        Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [department_id, name, code]
+              properties:
+                department_id: { type: integer, format: int64 }
+                name: { type: string }
+                code: { type: string }
+                level: { type: string, enum: [undergraduate, masters, mphil, phd], default: undergraduate }
+                semesters: { type: integer, minimum: 1, maximum: 20, default: 8 }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Program' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /programs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a program
+      description: >-
+        Needs super_admin or department_admin. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [department_id, name, code]
+              properties:
+                department_id: { type: integer, format: int64 }
+                name: { type: string }
+                code: { type: string }
+                level: { type: string, enum: [undergraduate, masters, mphil, phd], default: undergraduate }
+                semesters: { type: integer, minimum: 1, maximum: 20, default: 8 }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Program' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a program
+      description: >-
+        Needs super_admin or department_admin. Fails while other records use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /courses:
+    get:
+      tags: [Academic]
+      summary: List courses
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Course' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a course
+      description: >-
+        Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [department_id, code, title, credits]
+              properties:
+                department_id: { type: integer, format: int64 }
+                code: { type: string }
+                title: { type: string }
+                credits: { type: number, maximum: 12 }
+                requires_lab: { type: boolean }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Course' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /courses/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a course
+      description: >-
+        Needs super_admin or department_admin. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [department_id, code, title, credits]
+              properties:
+                department_id: { type: integer, format: int64 }
+                code: { type: string }
+                title: { type: string }
+                credits: { type: number, maximum: 12 }
+                requires_lab: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Course' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a course
+      description: >-
+        Needs super_admin or department_admin. Fails while other records use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /sections:
+    get:
+      tags: [Academic]
+      summary: List sections
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Section' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a section
+      description: >-
+        Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [program_id, name, semester, student_count]
+              properties:
+                program_id: { type: integer, format: int64 }
+                name: { type: string }
+                semester: { type: integer }
+                student_count: { type: integer }
+                session: { type: string, description: 'Admission session, such as 2024-25' }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Section' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /sections/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a section
+      description: >-
+        Needs super_admin or department_admin. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [program_id, name, semester, student_count]
+              properties:
+                program_id: { type: integer, format: int64 }
+                name: { type: string }
+                semester: { type: integer }
+                student_count: { type: integer }
+                session: { type: string, description: 'Admission session, such as 2024-25' }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Section' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a section
+      description: >-
+        Needs super_admin or department_admin. Fails while other records use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /terms:
+    get:
+      tags: [Academic]
+      summary: List terms
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Term' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a term
+      description: >-
+        Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, starts_on, ends_on]
+              properties:
+                name: { type: string }
+                starts_on: { type: string, format: date }
+                ends_on: { type: string, format: date }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Term' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /terms/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a term
+      description: >-
+        Needs super_admin or department_admin. Send every field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, starts_on, ends_on]
+              properties:
+                name: { type: string }
+                starts_on: { type: string, format: date }
+                ends_on: { type: string, format: date }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Term' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a term
+      description: >-
+        Needs super_admin or department_admin. Fails while other records use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /terms/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [Academic]
+      summary: List a term's calendar
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/AcademicEvent' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Add a calendar entry
+      description: >-
+        Needs super_admin or department_admin. The date must be inside the term.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind, date]
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [holiday, deadline, exam_period, event] }
+                date: { type: string, format: date }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/AcademicEvent' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /events/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      tags: [Academic]
+      summary: Delete a calendar entry
+      description: >-
+        Needs super_admin or department_admin.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /offerings:
+    get:
+      tags: [Academic]
+      summary: List course offerings
+      parameters:
+        - { name: term_id, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Offering' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Assign a course to a section and teacher
+      description: >-
+        Needs super_admin, department_admin or hod. The teacher must be active faculty or a hod and stay within their weekly limit (18 unless set).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [course_id, section_id, faculty_id, term_id, weekly_sessions]
+              properties:
+                course_id: { type: integer, format: int64 }
+                section_id: { type: integer, format: int64 }
+                faculty_id: { type: string }
+                term_id: { type: integer, format: int64 }
+                weekly_sessions: { type: integer, minimum: 1, maximum: 7 }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Offering' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /offerings/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      tags: [Academic]
+      summary: Delete an offering
+      description: >-
+        Needs super_admin, department_admin or hod.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /faculty:
+    get:
+      tags: [Faculty]
+      summary: List teachers and their weekly limits
+      description: >-
+        Needs super_admin, department_admin or hod.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Teacher' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /faculty/{user}/workload:
+    parameters:
+      - { name: user, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Faculty]
+      summary: Set a teacher's weekly limit
+      description: >-
+        Needs super_admin, department_admin or hod.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [max_weekly_sessions]
+              properties:
+                max_weekly_sessions: { type: integer, minimum: 1, maximum: 60 }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /faculty/{user}/availability:
+    parameters:
+      - { name: user, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Faculty]
+      summary: List availability windows
+      description: >-
+        The teacher themself or a scheduler.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/AvailabilityWindow' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Faculty]
+      summary: Add an availability window
+      description: >-
+        The teacher themself or a scheduler. Windows on one day cannot overlap.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [weekday, end_minute]
+              properties:
+                weekday: { type: integer, minimum: 1, maximum: 7 }
+                start_minute: { type: integer, description: Minutes after midnight }
+                end_minute: { type: integer }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/AvailabilityWindow' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /faculty/{user}/availability/{id}:
+    parameters:
+      - { name: user, in: path, required: true, schema: { type: string } }
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      tags: [Faculty]
+      summary: Remove a window
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /terms/{id}/generate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Schedules]
+      summary: Queue a job from the term's recorded data
+      description: >-
+        Needs super_admin, department_admin or hod. Uses the term's offerings, active rooms and teachers' availability. A teacher with no windows is treated as always available. Needs PostgreSQL.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days, periods]
+              properties:
+                days: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+                periods: { type: array, items: { type: object, properties: { start: { type: integer }, end: { type: integer } } } }
+      responses:
+        '202':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ScheduleJob' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /exams:
+    get:
+      tags: [Exams]
+      summary: List exams
+      description: >-
+        Users who are not schedulers see published exams only.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Exam' } } } } } }
+    post:
+      tags: [Exams]
+      summary: Schedule an exam and book its room
+      description: >-
+        Needs super_admin, department_admin or hod.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offering_id, facility_id, starts_at, ends_at]
+              properties:
+                offering_id: { type: integer, format: int64 }
+                facility_id: { type: integer, format: int64 }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Exam' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /exams/{id}/publish:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Exams]
+      summary: Publish a draft exam
+      description: >-
+        Needs super_admin or department_admin.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /exams/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Exams]
+      summary: Cancel an exam and free its room
+      description: >-
+        Needs super_admin, department_admin or hod. A published exam needs an admin.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment:
+    get:
+      tags: [Inventory]
+      summary: List equipment
+      description: >-
+        Borrowers are hidden from users who are neither the borrower nor a manager.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Equipment' } } } } } }
+    post:
+      tags: [Inventory]
+      summary: Register an item
+      description: >-
+        Needs super_admin, department_admin or facility_manager.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset_tag, name, category]
+              properties:
+                asset_tag: { type: string }
+                name: { type: string }
+                category: { type: string }
+      responses:
+        '201':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Equipment' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{id}/state:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Inventory]
+      summary: Change an item's state
+      description: >-
+        Needs super_admin, department_admin or facility_manager. Not while it is on loan or once retired.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: { type: string, enum: [available, maintenance, retired] }
+      responses:
+        '200': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /equipment/{id}/checkout:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Inventory]
+      summary: Lend an item
+      description: >-
+        Needs super_admin, department_admin or facility_manager.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [borrower_email, due_at]
+              properties:
+                borrower_email: { type: string, format: email }
+                due_at: { type: string, format: date-time }
+                note: { type: string }
+      responses:
+        '200': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /loans:
+    get:
+      tags: [Inventory]
+      summary: List loans
+      description: >-
+        Your own, or all for managers.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Loan' } } } } } }
+  /loans/{id}/return:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Inventory]
+      summary: Record a return
+      description: >-
+        Needs super_admin, department_admin or facility_manager.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /maintenance:
+    get:
+      tags: [Maintenance]
+      summary: List requests
+      description: >-
+        Managers see all; others see what they reported or are assigned.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/MaintenanceRequest' } } } } } }
+    post:
+      tags: [Maintenance]
+      summary: Report a problem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [facility_id, title, description, priority]
+              properties:
+                facility_id: { type: integer, format: int64 }
+                title: { type: string }
+                description: { type: string }
+                priority: { type: string, enum: [low, normal, high, critical] }
+      responses:
+        '201': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /maintenance/{id}/assign:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Maintenance]
+      summary: Assign a request
+      description: >-
+        Managers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignee_email]
+              properties:
+                assignee_email: { type: string }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /maintenance/{id}/start:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Maintenance]
+      summary: Start work
+      description: >-
+        Managers or the assignee.
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /maintenance/{id}/resolve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Maintenance]
+      summary: Resolve
+      description: >-
+        Managers or the assignee.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution: { type: string }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /maintenance/{id}/close:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Maintenance]
+      summary: Close a resolved request
+      description: >-
+        Managers.
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List your notifications
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Notification' } } } } } }
+  /notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: Count unread notifications
+      responses:
+        '200': { description: Done }
+  /notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: Mark all read
+      responses:
+        '204': { description: Done }
+  /notifications/{id}/read:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [Notifications]
+      summary: Mark one read
+      responses:
+        '204': { description: Done }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /notifications/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      tags: [Notifications]
+      summary: Delete one
+      responses:
+        '204': { description: Done }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /announcements:
+    post:
+      tags: [Notifications]
+      summary: Notify everyone or one role
+      description: >-
+        Needs super_admin or department_admin. Replies with the number of recipients.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, message]
+              properties:
+                title: { type: string }
+                message: { type: string }
+                role: { type: string, enum: [super_admin, department_admin, hod, faculty, student, facility_manager] }
+      responses:
+        '201': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /audit:
+    get:
+      tags: [Audit]
+      summary: List changes, newest first
+      description: >-
+        Needs super_admin. Request bodies are never recorded.
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/rooms:
+    get:
+      tags: [Reports]
+      summary: Booked hours per room
+      description: >-
+        Needs super_admin, department_admin, hod or facility_manager. The window is at most a year, with to included.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string } }
+        - { name: to, in: query, required: true, schema: { type: string } }
+        - { name: hours_per_day, in: query, required: true, schema: { type: number } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/RoomUsage' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/workload:
+    get:
+      tags: [Reports]
+      summary: Sessions assigned per teacher in a term
+      description: >-
+        Needs super_admin, department_admin, hod or facility_manager.
+      parameters:
+        - { name: term_id, in: query, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Workload' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/equipment:
+    get:
+      tags: [Reports]
+      summary: Equipment by state, and overdue loans
+      description: >-
+        Needs super_admin, department_admin, hod or facility_manager.
+      responses:
+        '200': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reports/maintenance:
+    get:
+      tags: [Reports]
+      summary: Maintenance requests by status and priority
+      description: >-
+        Needs super_admin, department_admin, hod or facility_manager.
+      responses:
+        '200': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /auth/password:
+    post:
+      tags: [Auth]
+      summary: Change your own password
+      description: >-
+        Ends every session of the account, including this one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /users/{id}/password:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Users]
+      summary: Set another user's password
+      description: >-
+        Needs super_admin or department_admin. A department_admin cannot do this to admins. Ends that user's sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 8 }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /schools:
+    get:
+      tags: [Academic]
+      summary: List schools
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/School' } } } } } }
+    post:
+      tags: [Academic]
+      summary: Create a school
+      description: Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code]
+              properties:
+                name: { type: string }
+                code: { type: string }
+      responses:
+        '201': { description: Created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /schools/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [Academic]
+      summary: Update a school
+      description: Needs super_admin or department_admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code]
+              properties:
+                name: { type: string }
+                code: { type: string }
+      responses:
+        '200': { description: Updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Delete a school
+      description: Needs super_admin or department_admin. Fails while departments use it.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /students:
+    get:
+      tags: [Academic]
+      summary: List active students and their enrolment
+      description: Needs super_admin, department_admin or hod. Unenrolled students have an empty registration_no and section_id 0.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Student' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /students/{user}:
+    parameters:
+      - { name: user, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [Academic]
+      summary: Enrol a student, replacing any earlier enrolment
+      description: Needs super_admin or department_admin. Registration numbers are unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_no, section_id]
+              properties:
+                registration_no: { type: string }
+                section_id: { type: integer, format: int64 }
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Not an active student }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Academic]
+      summary: Remove a student's enrolment
+      description: Needs super_admin or department_admin.
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /me/enrolment:
+    get:
+      tags: [Academic]
+      summary: Your own enrolment
+      description: data is null when none is recorded.
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Enrolment' } } } } }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -422,3 +1655,233 @@ components:
     ScheduleJobResponse:
       type: object
       properties: { data: { $ref: '#/components/schemas/ScheduleJob' } }
+    Timetable:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        job_id: { type: integer, format: int64 }
+        term_id: { type: integer, format: int64 }
+        status: { type: string, enum: [draft, approved, rejected, published, archived] }
+        score: { type: integer, description: One point for each session beyond three on the same day }
+        session_count: { type: integer }
+        sessions:
+          type: array
+          description: Left out of list responses
+          items:
+            type: object
+            properties:
+              offering_id: { type: integer, format: int64 }
+              slot: { $ref: '#/components/schemas/Slot' }
+        created_by: { type: string }
+        reviewed_by: { type: string }
+        reviewed_at: { type: string, format: date-time }
+        review_note: { type: string }
+        published_by: { type: string }
+        published_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TimetableResponse:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/Timetable' } }
+    Department:
+      type: object
+      properties:
+        school_id: { type: integer, format: int64 }
+        kind: { type: string }
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string }
+    Program:
+      type: object
+      properties:
+        level: { type: string }
+        semesters: { type: integer }
+        id: { type: integer, format: int64 }
+        department_id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string }
+    Course:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        department_id: { type: integer, format: int64 }
+        code: { type: string }
+        title: { type: string }
+        credits: { type: number }
+        requires_lab: { type: boolean }
+    Section:
+      type: object
+      properties:
+        session: { type: string }
+        id: { type: integer, format: int64 }
+        program_id: { type: integer, format: int64 }
+        name: { type: string }
+        semester: { type: integer }
+        student_count: { type: integer }
+    Term:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        starts_on: { type: string }
+        ends_on: { type: string }
+    AcademicEvent:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        term_id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { type: string }
+        date: { type: string }
+    Offering:
+      type: object
+      properties:
+        session: { type: string }
+        id: { type: integer, format: int64 }
+        term_id: { type: integer, format: int64 }
+        course_id: { type: integer, format: int64 }
+        section_id: { type: integer, format: int64 }
+        faculty_id: { type: string }
+        weekly_sessions: { type: integer }
+        course_code: { type: string }
+        course_title: { type: string }
+        requires_lab: { type: boolean }
+        program_code: { type: string }
+        section_name: { type: string }
+        student_count: { type: integer }
+        faculty_name: { type: string }
+    Teacher:
+      type: object
+      properties:
+        id: { type: string }
+        full_name: { type: string }
+        email: { type: string }
+        max_weekly_sessions: { type: integer, nullable: true }
+    AvailabilityWindow:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        user_id: { type: string }
+        weekday: { type: integer }
+        start_minute: { type: integer }
+        end_minute: { type: integer }
+    Exam:
+      type: object
+      properties:
+        section_id: { type: integer, format: int64 }
+        session: { type: string }
+        id: { type: integer, format: int64 }
+        offering_id: { type: integer, format: int64 }
+        facility_id: { type: integer, format: int64 }
+        starts_at: { type: string, format: date-time, nullable: true }
+        ends_at: { type: string, format: date-time, nullable: true }
+        status: { type: string }
+        term_id: { type: integer, format: int64 }
+        course_code: { type: string }
+        course_title: { type: string }
+        program_code: { type: string }
+        section_name: { type: string }
+        room_name: { type: string }
+    Equipment:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        asset_tag: { type: string }
+        name: { type: string }
+        category: { type: string }
+        state: { type: string }
+        loan_id: { type: integer, format: int64, nullable: true }
+        due_at: { type: string, format: date-time, nullable: true }
+        borrower_name: { type: string, nullable: true }
+        borrower_id: { type: string }
+    Loan:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        equipment_id: { type: integer, format: int64 }
+        asset_tag: { type: string }
+        name: { type: string }
+        borrower_id: { type: string }
+        borrower_name: { type: string }
+        checked_out_at: { type: string, format: date-time, nullable: true }
+        due_at: { type: string, format: date-time, nullable: true }
+        returned_at: { type: string, format: date-time, nullable: true }
+        note: { type: string }
+    MaintenanceRequest:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        facility_id: { type: integer, format: int64 }
+        room_name: { type: string }
+        reporter_id: { type: string }
+        reporter_name: { type: string }
+        assignee_id: { type: string }
+        assignee_name: { type: string, nullable: true }
+        title: { type: string }
+        description: { type: string }
+        priority: { type: string }
+        status: { type: string }
+        resolution: { type: string }
+        created_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string }
+        title: { type: string }
+        message: { type: string }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        actor_id: { type: string }
+        actor_name: { type: string, nullable: true }
+        method: { type: string }
+        route: { type: string }
+        path: { type: string }
+        status: { type: integer }
+        created_at: { type: string, format: date-time, nullable: true }
+    Workload:
+      type: object
+      properties:
+        id: { type: string }
+        full_name: { type: string }
+        max_weekly_sessions: { type: integer, nullable: true }
+        assigned_sessions: { type: integer }
+    RoomUsage:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string }
+        bookings: { type: integer, format: int64 }
+        booked_hours: { type: number }
+        utilization: { type: number, description: Percent of the available hours }
+    School:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string }
+    Student:
+      type: object
+      properties:
+        id: { type: string }
+        full_name: { type: string }
+        email: { type: string }
+        registration_no: { type: string }
+        section_id: { type: integer, format: int64 }
+    Enrolment:
+      type: object
+      properties:
+        registration_no: { type: string }
+        section_id: { type: integer, format: int64 }
+        section_name: { type: string }
+        session: { type: string }
+        semester: { type: integer }
+        program_code: { type: string }
+        program_name: { type: string }
+        department_name: { type: string }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -30,12 +29,17 @@ const (
 type Identity struct {
 	UserID string
 	Role   string
+	// Version must match the token's: it changes with the password.
+	Version int
 }
 
 // Verifier checks an email and password. It returns ErrInvalidCredentials for
 // a wrong email or password and ErrInactive for a deactivated account.
 type Verifier interface {
 	Verify(ctx context.Context, email, password string) (Identity, error)
+	// Lookup reports who a user ID is now. It returns ErrInvalidCredentials
+	// for an unknown account and ErrInactive for a deactivated one.
+	Lookup(ctx context.Context, userID string) (Identity, error)
 }
 
 type Token struct {
@@ -48,24 +52,19 @@ type LoginInput struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
-type Failure struct {
-	Count int
-	Until time.Time
-}
-
 type tokenClaims struct {
-	Role string `json:"role"`
+	Role    string `json:"role"`
+	Version int    `json:"ver,omitempty"`
 	jwt.RegisteredClaims
 }
 
 // Service issues and checks signed session tokens (JWT, HS256).
 type Service struct {
-	mu       sync.Mutex
 	verifier Verifier
 	secret   []byte
-	failures map[string]Failure
-	revoked  map[string]time.Time
 	now      func() time.Time
+	// Sessions remembers logouts and failed logins.
+	Sessions SessionStore
 	// SessionTTL is how long a login token stays valid.
 	SessionTTL time.Duration
 }
@@ -77,8 +76,7 @@ func NewService(verifier Verifier, secret []byte) (*Service, error) {
 	return &Service{
 		verifier:   verifier,
 		secret:     append([]byte(nil), secret...),
-		failures:   map[string]Failure{},
-		revoked:    map[string]time.Time{},
+		Sessions:   NewMemorySessions(),
 		now:        time.Now,
 		SessionTTL: DefaultSessionTTL,
 	}, nil
@@ -90,29 +88,27 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Token, error) {
 	email := normalize(input.Email)
 	now := s.now()
 
-	s.mu.Lock()
-	locked := s.failures[email].Until.After(now)
-	s.mu.Unlock()
-	if locked {
+	until, err := s.Sessions.LockedUntil(ctx, email)
+	if err != nil {
+		return Token{}, err
+	}
+	if until.After(now) {
 		return Token{}, ErrLocked
 	}
 	if !strings.Contains(email, "@") || input.Password == "" {
-		s.recordFailure(email, now)
-		return Token{}, ErrInvalidCredentials
+		return Token{}, s.fail(ctx, email, now)
 	}
 
 	identity, err := s.verifier.Verify(ctx, email, input.Password)
 	if errors.Is(err, ErrInvalidCredentials) {
-		s.recordFailure(email, now)
-		return Token{}, ErrInvalidCredentials
+		return Token{}, s.fail(ctx, email, now)
 	}
 	if err != nil {
 		return Token{}, err
 	}
-
-	s.mu.Lock()
-	delete(s.failures, email)
-	s.mu.Unlock()
+	if err := s.Sessions.ClearFailures(ctx, email); err != nil {
+		return Token{}, err
+	}
 	return s.issue(identity, now)
 }
 
@@ -123,7 +119,8 @@ func (s *Service) issue(identity Identity, now time.Time) (Token, error) {
 	}
 	expires := now.Add(s.SessionTTL)
 	claims := tokenClaims{
-		Role: identity.Role,
+		Role:    identity.Role,
+		Version: identity.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        id,
 			Subject:   identity.UserID,
@@ -138,16 +135,12 @@ func (s *Service) issue(identity Identity, now time.Time) (Token, error) {
 	return Token{Value: value, UserID: identity.UserID, Role: identity.Role, ExpiresAt: expires}, nil
 }
 
-func (s *Service) recordFailure(email string, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	failure := s.failures[email]
-	failure.Count++
-	if failure.Count >= maxFailures {
-		failure.Until = now.Add(lockDuration)
-		failure.Count = 0
+// fail counts a failed login and returns the error to give for it.
+func (s *Service) fail(ctx context.Context, email string, now time.Time) error {
+	if err := s.Sessions.RecordFailure(ctx, email, now.Add(lockDuration)); err != nil {
+		return err
 	}
-	s.failures[email] = failure
+	return ErrInvalidCredentials
 }
 
 func (s *Service) parse(value string) (tokenClaims, error) {
@@ -166,37 +159,38 @@ func (s *Service) parse(value string) (tokenClaims, error) {
 	return claims, nil
 }
 
-// ValidateToken checks the signature, expiry and logout state of a token.
-func (s *Service) ValidateToken(value string) (Claims, error) {
+// ValidateToken checks the signature, expiry and logout state of a token, and
+// that its account is still active. The returned role is the account's current
+// one, not the one it had when the token was issued.
+func (s *Service) ValidateToken(ctx context.Context, value string) (Claims, error) {
 	claims, err := s.parse(value)
 	if err != nil {
 		return Claims{}, err
 	}
-	s.mu.Lock()
-	_, revoked := s.revoked[claims.ID]
-	s.mu.Unlock()
+	revoked, err := s.Sessions.IsRevoked(ctx, claims.ID)
+	if err != nil {
+		return Claims{}, err
+	}
 	if revoked {
 		return Claims{}, ErrInvalidCredentials
 	}
-	return Claims{UserID: claims.Subject, Role: claims.Role}, nil
+	identity, err := s.verifier.Lookup(ctx, claims.Subject)
+	if err != nil {
+		return Claims{}, err
+	}
+	if identity.Version != claims.Version {
+		return Claims{}, ErrInvalidCredentials
+	}
+	return Claims{UserID: identity.UserID, Role: identity.Role}, nil
 }
 
 // Logout revokes a token until it would have expired anyway.
-func (s *Service) Logout(value string) error {
+func (s *Service) Logout(ctx context.Context, value string) error {
 	claims, err := s.parse(value)
 	if err != nil {
 		return err
 	}
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, expires := range s.revoked {
-		if !expires.After(now) {
-			delete(s.revoked, id)
-		}
-	}
-	s.revoked[claims.ID] = claims.ExpiresAt.Time
-	return nil
+	return s.Sessions.Revoke(ctx, claims.ID, claims.ExpiresAt.Time)
 }
 
 func randomID() (string, error) {

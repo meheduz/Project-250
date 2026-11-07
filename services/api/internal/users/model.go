@@ -11,6 +11,12 @@ var (
 	ErrEmailRequired = errors.New("email is required")
 	ErrNameRequired  = errors.New("full name is required")
 	ErrRoleRequired  = errors.New("role is required")
+	ErrEmailInvalid  = errors.New("email is invalid")
+
+	ErrPasswordTooShort  = errors.New("password must contain at least eight characters")
+	ErrPasswordTooLong   = errors.New("password must be at most 72 bytes")
+	ErrUnknownDepartment = errors.New("department does not exist")
+	ErrWrongPassword     = errors.New("the current password is wrong")
 )
 
 type Role string
@@ -41,6 +47,8 @@ type User struct {
 	Active       bool      `json:"active"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// TokenVersion changes with the password, ending earlier sessions.
+	TokenVersion int `json:"-"`
 }
 
 type CreateInput struct {
@@ -72,7 +80,7 @@ func (input CreateInput) Validate() error {
 		return ErrEmailRequired
 	}
 	if !strings.Contains(input.Email, "@") {
-		return errors.New("email is invalid")
+		return ErrEmailInvalid
 	}
 	if input.FullName == "" {
 		return ErrNameRequired
@@ -112,6 +120,10 @@ func (u User) CanBeManagedBy(actor Role) bool {
 	}
 	return false
 }
+
+// CanAssign reports whether actor may give an account this role: only roles
+// whose accounts the actor could also manage.
+func CanAssign(actor, role Role) bool { return User{Role: role}.CanBeManagedBy(actor) }
 
 func (u User) PublicCopy() User {
 	u.UpdatedAt = u.UpdatedAt.UTC()

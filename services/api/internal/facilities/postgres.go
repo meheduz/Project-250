@@ -40,6 +40,9 @@ func mapError(err error) error {
 	case "23P01": // exclusion_violation: overlapping reservation
 		return ErrConflict
 	case "23503": // foreign_key_violation
+		if pgErr.ConstraintName == "exams_reservation_fkey" {
+			return ErrExamBooking
+		}
 		if pgErr.ConstraintName == "facility_reservations_facility_id_fkey" {
 			return ErrNotFound
 		}
@@ -140,7 +143,7 @@ func (p *PostgresStore) GetReservation(ctx context.Context, id int64) (Reservati
 func (p *PostgresStore) DeleteReservation(ctx context.Context, id int64) error {
 	deleted, err := p.q.DeleteReservation(ctx, id)
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	if deleted == 0 {
 		return ErrNotFound

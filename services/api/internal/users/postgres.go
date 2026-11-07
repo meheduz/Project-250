@@ -37,6 +37,8 @@ func mapError(err error) error {
 		return ErrNotFound
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
 		return ErrConflict
+	case errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "users_department_id_fkey":
+		return ErrUnknownDepartment
 	}
 	return err
 }
@@ -71,7 +73,7 @@ func (r *PostgresRepository) Get(ctx context.Context, id string) (User, error) {
 	return User{
 		ID: uuidText(row.ID), Email: row.Email, FullName: row.FullName, Role: Role(row.Role),
 		DepartmentID: row.DepartmentID.Int64, Active: row.IsActive,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, TokenVersion: int(row.TokenVersion),
 	}.PublicCopy(), nil
 }
 
@@ -83,7 +85,7 @@ func (r *PostgresRepository) FindByEmail(ctx context.Context, email string) (Use
 	return User{
 		ID: uuidText(row.ID), Email: row.Email, FullName: row.FullName, Role: Role(row.Role),
 		DepartmentID: row.DepartmentID.Int64, Active: row.IsActive,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, TokenVersion: int(row.TokenVersion),
 	}.PublicCopy(), row.PasswordHash, nil
 }
 
@@ -133,4 +135,16 @@ func (r *PostgresRepository) Update(ctx context.Context, id string, user User, _
 	user.CreatedAt = row.CreatedAt.Time
 	user.UpdatedAt = row.UpdatedAt.Time
 	return user.PublicCopy(), nil
+}
+
+func (r *PostgresRepository) SetPassword(ctx context.Context, id, hash string) error {
+	uuid, ok := parseUUID(id)
+	if !ok {
+		return ErrNotFound
+	}
+	rows, err := r.q.SetPassword(ctx, dbgen.SetPasswordParams{ID: uuid, PasswordHash: hash})
+	if err == nil && rows == 0 {
+		return ErrNotFound
+	}
+	return mapError(err)
 }

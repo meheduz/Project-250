@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"campusflow/services/api/internal/notifications"
 	"campusflow/services/api/internal/store/dbgen"
 	"campusflow/services/scheduler/jobs"
 	"campusflow/services/scheduler/solver"
@@ -32,9 +33,20 @@ type Job struct {
 	Result      *solver.Result `json:"result,omitempty"`
 }
 
-type Service struct{ q *dbgen.Queries }
+// DB is a connection pool that can also start transactions.
+type DB interface {
+	dbgen.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
 
-func NewService(db dbgen.DBTX) *Service { return &Service{q: dbgen.New(db)} }
+type Service struct {
+	q  *dbgen.Queries
+	db DB
+	// Notify, if set, tells teachers when a timetable is published.
+	Notify *notifications.Notifier
+}
+
+func NewService(db DB) *Service { return &Service{q: dbgen.New(db), db: db} }
 
 func optionalTime(value pgtype.Timestamptz) *time.Time {
 	if !value.Valid {

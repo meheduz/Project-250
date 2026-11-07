@@ -10,12 +10,12 @@ VALUES (
 RETURNING id, created_at, updated_at, is_active;
 
 -- name: GetUser :one
-SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at
+SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.token_version
 FROM users u JOIN roles r ON r.id = u.role_id
 WHERE u.id = $1;
 
 -- name: GetUserByEmail :one
-SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.password_hash
+SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.password_hash, u.token_version
 FROM users u JOIN roles r ON r.id = u.role_id
 WHERE u.email = $1;
 
@@ -40,3 +40,7 @@ UPDATE users SET
     updated_at = now()
 WHERE users.id = sqlc.arg(id)
 RETURNING created_at, updated_at;
+
+-- name: SetPassword :execrows
+UPDATE users SET password_hash = sqlc.arg(password_hash), token_version = token_version + 1, updated_at = now()
+WHERE id = sqlc.arg(id);

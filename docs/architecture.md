@@ -6,8 +6,8 @@ CampusFlow uses a modular monolith with a separate scheduling worker. The API ow
 
 - `auth` owns identity, sessions, and role claims.
 - `users` owns user profiles and role assignments.
-- `academic` owns departments, programs, courses, and sections.
-- `faculty` owns teaching availability and workload preferences.
+- `academic` owns departments, programs, courses, sections, terms, the academic calendar, and course offerings.
+- `faculty` owns teaching availability and workload limits.
 - `facilities` owns rooms, laboratories, and reservations.
 - `exams` owns examination schedules and room allocation.
 - `inventory` owns equipment custody and maintenance state.
@@ -31,4 +31,4 @@ PostgreSQL is the source of truth for transactional records. Services should use
 
 ## Security boundary
 
-Authentication establishes the user identity. Authorization is enforced again at the service boundary using the actor role and resource ownership. Audit entries should be written for administrative changes, schedule publication, reservation changes, and inventory custody transitions.
+Authentication establishes the user identity. Authorization is enforced by the API using the actor role and resource ownership. Every successful request that changes something is written to the audit log, without its body.

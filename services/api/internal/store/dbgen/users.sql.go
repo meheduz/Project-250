@@ -24,18 +24,18 @@ RETURNING id, created_at, updated_at, is_active
 `
 
 type CreateUserParams struct {
-	Email        string
-	FullName     string
-	Role         string
-	DepartmentID pgtype.Int8
-	PasswordHash string
+	Email        string      `json:"email"`
+	FullName     string      `json:"full_name"`
+	Role         string      `json:"role"`
+	DepartmentID pgtype.Int8 `json:"department_id"`
+	PasswordHash string      `json:"password_hash"`
 }
 
 type CreateUserRow struct {
-	ID        pgtype.UUID
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	IsActive  bool
+	ID        pgtype.UUID        `json:"id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	IsActive  bool               `json:"is_active"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
@@ -57,20 +57,21 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 }
 
 const getUser = `-- name: GetUser :one
-SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at
+SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.token_version
 FROM users u JOIN roles r ON r.id = u.role_id
 WHERE u.id = $1
 `
 
 type GetUserRow struct {
-	ID           pgtype.UUID
-	Email        string
-	FullName     string
-	Role         string
-	DepartmentID pgtype.Int8
-	IsActive     bool
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID           pgtype.UUID        `json:"id"`
+	Email        string             `json:"email"`
+	FullName     string             `json:"full_name"`
+	Role         string             `json:"role"`
+	DepartmentID pgtype.Int8        `json:"department_id"`
+	IsActive     bool               `json:"is_active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	TokenVersion int32              `json:"token_version"`
 }
 
 func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (GetUserRow, error) {
@@ -85,26 +86,28 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (GetUserRow, erro
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TokenVersion,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.password_hash
+SELECT u.id, u.email, u.full_name, r.name AS role, u.department_id, u.is_active, u.created_at, u.updated_at, u.password_hash, u.token_version
 FROM users u JOIN roles r ON r.id = u.role_id
 WHERE u.email = $1
 `
 
 type GetUserByEmailRow struct {
-	ID           pgtype.UUID
-	Email        string
-	FullName     string
-	Role         string
-	DepartmentID pgtype.Int8
-	IsActive     bool
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	PasswordHash string
+	ID           pgtype.UUID        `json:"id"`
+	Email        string             `json:"email"`
+	FullName     string             `json:"full_name"`
+	Role         string             `json:"role"`
+	DepartmentID pgtype.Int8        `json:"department_id"`
+	IsActive     bool               `json:"is_active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	PasswordHash string             `json:"password_hash"`
+	TokenVersion int32              `json:"token_version"`
 }
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
@@ -120,6 +123,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEm
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PasswordHash,
+		&i.TokenVersion,
 	)
 	return i, err
 }
@@ -138,23 +142,23 @@ LIMIT $6 OFFSET $5
 `
 
 type ListUsersParams struct {
-	Role         pgtype.Text
-	DepartmentID pgtype.Int8
-	Active       pgtype.Bool
-	Query        pgtype.Text
-	RowOffset    int32
-	RowLimit     int32
+	Role         pgtype.Text `json:"role"`
+	DepartmentID pgtype.Int8 `json:"department_id"`
+	Active       pgtype.Bool `json:"active"`
+	Query        pgtype.Text `json:"query"`
+	RowOffset    int32       `json:"row_offset"`
+	RowLimit     int32       `json:"row_limit"`
 }
 
 type ListUsersRow struct {
-	ID           pgtype.UUID
-	Email        string
-	FullName     string
-	Role         string
-	DepartmentID pgtype.Int8
-	IsActive     bool
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID           pgtype.UUID        `json:"id"`
+	Email        string             `json:"email"`
+	FullName     string             `json:"full_name"`
+	Role         string             `json:"role"`
+	DepartmentID pgtype.Int8        `json:"department_id"`
+	IsActive     bool               `json:"is_active"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
@@ -193,6 +197,24 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUse
 	return items, nil
 }
 
+const setPassword = `-- name: SetPassword :execrows
+UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = now()
+WHERE id = $2
+`
+
+type SetPasswordParams struct {
+	PasswordHash string      `json:"password_hash"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPassword, arg.PasswordHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateUser = `-- name: UpdateUser :one
 UPDATE users SET
     full_name = $1,
@@ -205,16 +227,16 @@ RETURNING created_at, updated_at
 `
 
 type UpdateUserParams struct {
-	FullName     string
-	Role         string
-	DepartmentID pgtype.Int8
-	IsActive     bool
-	ID           pgtype.UUID
+	FullName     string      `json:"full_name"`
+	Role         string      `json:"role"`
+	DepartmentID pgtype.Int8 `json:"department_id"`
+	IsActive     bool        `json:"is_active"`
+	ID           pgtype.UUID `json:"id"`
 }
 
 type UpdateUserRow struct {
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (UpdateUserRow, error) {

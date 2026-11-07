@@ -27,6 +27,13 @@ func (f fakeVerifier) Verify(_ context.Context, email, password string) (Identit
 	return Identity{UserID: "u-1", Role: "super_admin"}, nil
 }
 
+func (f fakeVerifier) Lookup(_ context.Context, userID string) (Identity, error) {
+	if f.inactive {
+		return Identity{}, ErrInactive
+	}
+	return Identity{UserID: userID, Role: "super_admin"}, nil
+}
+
 func newTestService(t *testing.T, verifier Verifier) *Service {
 	t.Helper()
 	service, err := NewService(verifier, testSecret)
@@ -62,7 +69,7 @@ func TestLoginAndTokenValidation(t *testing.T) {
 	if strings.Count(token.Value, ".") != 2 {
 		t.Fatalf("expected a JWT, got %q", token.Value)
 	}
-	claims, err := service.ValidateToken(token.Value)
+	claims, err := service.ValidateToken(context.Background(), token.Value)
 	if err != nil || claims.UserID != "u-1" || claims.Role != "super_admin" {
 		t.Fatalf("unexpected claims: %+v %v", claims, err)
 	}
@@ -71,16 +78,16 @@ func TestLoginAndTokenValidation(t *testing.T) {
 func TestTamperedAndForeignTokensAreRejected(t *testing.T) {
 	service := newTestService(t, admin())
 	token := login(t, service)
-	if _, err := service.ValidateToken(token.Value + "x"); err == nil {
+	if _, err := service.ValidateToken(context.Background(), token.Value+"x"); err == nil {
 		t.Fatal("tampered token accepted")
 	}
 	other := newTestService(t, admin())
 	other.secret = []byte("a-different-secret-that-is-32-bytes-or-more")
-	if _, err := other.ValidateToken(token.Value); err == nil {
+	if _, err := other.ValidateToken(context.Background(), token.Value); err == nil {
 		t.Fatal("token signed with another secret accepted")
 	}
 	unsigned, _ := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"sub": "u-1", "role": "super_admin", "jti": "x", "exp": time.Now().Add(time.Hour).Unix()}).SignedString(jwt.UnsafeAllowNoneSignatureType)
-	if _, err := service.ValidateToken(unsigned); err == nil {
+	if _, err := service.ValidateToken(context.Background(), unsigned); err == nil {
 		t.Fatal("unsigned token accepted")
 	}
 }
@@ -104,13 +111,13 @@ func TestInactiveAccount(t *testing.T) {
 func TestLogout(t *testing.T) {
 	service := newTestService(t, admin())
 	token := login(t, service)
-	if err := service.Logout(token.Value); err != nil {
+	if err := service.Logout(context.Background(), token.Value); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.ValidateToken(token.Value); err == nil {
+	if _, err := service.ValidateToken(context.Background(), token.Value); err == nil {
 		t.Fatal("logged out token remained valid")
 	}
-	if _, err := service.ValidateToken(login(t, service).Value); err != nil {
+	if _, err := service.ValidateToken(context.Background(), login(t, service).Value); err != nil {
 		t.Fatalf("a new login should still work: %v", err)
 	}
 }
@@ -121,7 +128,7 @@ func TestTokenExpiry(t *testing.T) {
 	service.now = func() time.Time { return current }
 	token := login(t, service)
 	current = current.Add(25 * time.Hour)
-	if _, err := service.ValidateToken(token.Value); err != ErrTokenExpired {
+	if _, err := service.ValidateToken(context.Background(), token.Value); err != ErrTokenExpired {
 		t.Fatalf("expected expiry, got %v", err)
 	}
 }
