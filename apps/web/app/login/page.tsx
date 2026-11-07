@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -21,11 +21,38 @@ function safeNext(value: string | null): string {
   return value && value.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
 }
 
+// SingleSignOn shows the identity provider button when the API has single
+// sign-on configured. It is a plain link: the browser leaves for the
+// provider and comes back to /api/sso/callback.
+function SingleSignOn({ next }: { next: string }) {
+  const config = useQuery({
+    queryKey: ["sso-config"],
+    queryFn: () => api<Data<{ enabled: boolean; label: string }>>("/api/sso/config").then((body) => body.data),
+    staleTime: 5 * 60 * 1000,
+  });
+  if (!config.data?.enabled) return null;
+  return (
+    <>
+      <a
+        href={`/api/sso/start?next=${encodeURIComponent(next)}`}
+        className="flex w-full items-center justify-center rounded-lg border-2 border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-sm hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+      >
+        {config.data.label}
+      </a>
+      <div className="my-5 flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-slate-500" role="separator" aria-label="or">
+        <span className="h-px flex-1 bg-slate-200" />
+        or with your password
+        <span className="h-px flex-1 bg-slate-200" />
+      </div>
+    </>
+  );
+}
+
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | undefined>(params.get("sso_error") ?? undefined);
   const {
     register,
     handleSubmit,
@@ -44,6 +71,8 @@ function LoginForm() {
   }
 
   return (
+    <>
+    <SingleSignOn next={safeNext(params.get("next"))} />
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
       {error ? <ErrorBanner message={error} /> : null}
       <Field label="Email" htmlFor="email" error={errors.email?.message}>
@@ -56,6 +85,7 @@ function LoginForm() {
         {isSubmitting ? "Signing in…" : "Sign in"}
       </Button>
     </form>
+    </>
   );
 }
 

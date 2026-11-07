@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
+	"time"
 
 	"campusflow/services/api/internal/academic"
 	"campusflow/services/api/internal/analytics"
 	"campusflow/services/api/internal/audit"
 	"campusflow/services/api/internal/auth"
+	"campusflow/services/api/internal/calendar"
 	"campusflow/services/api/internal/config"
 	"campusflow/services/api/internal/database"
 	"campusflow/services/api/internal/exams"
@@ -18,10 +21,12 @@ import (
 	"campusflow/services/api/internal/faculty"
 	httpapi "campusflow/services/api/internal/http"
 	"campusflow/services/api/internal/httpx"
+	"campusflow/services/api/internal/imports"
 	"campusflow/services/api/internal/inventory"
 	"campusflow/services/api/internal/maintenance"
 	"campusflow/services/api/internal/notifications"
 	"campusflow/services/api/internal/schedules"
+	"campusflow/services/api/internal/sso"
 	"campusflow/services/api/internal/users"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -33,6 +38,22 @@ var UserAdminRoles = []string{"super_admin", "department_admin", "hod"}
 
 // ReportRoles may read the usage reports.
 var ReportRoles = []string{"super_admin", "department_admin", "hod", "facility_manager"}
+
+// Migrate applies the pending migrations in dir.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, dir string) error {
+	items, err := database.LoadMigrations(os.DirFS(dir))
+	if err != nil {
+		return fmt.Errorf("load migrations from %s: %w", dir, err)
+	}
+	applied, err := database.Migrate(ctx, pool, items)
+	if err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	if len(applied) > 0 {
+		log.Printf("applied migrations %v", applied)
+	}
+	return nil
+}
 
 // New builds the HTTP handler and returns a function that releases its
 // resources. With cfg.DatabaseURL set it connects to PostgreSQL and applies
@@ -52,18 +73,14 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			return nil, nil, err
 		}
 		closeFn = pool.Close
-		items, err := database.LoadMigrations(os.DirFS(cfg.MigrationsDir))
-		if err != nil {
+		if cfg.SkipMigrations {
+			if err := database.RequireCurrent(ctx, pool, os.DirFS(cfg.MigrationsDir)); err != nil {
+				closeFn()
+				return nil, nil, err
+			}
+		} else if err := Migrate(ctx, pool, cfg.MigrationsDir); err != nil {
 			closeFn()
-			return nil, nil, fmt.Errorf("load migrations from %s: %w", cfg.MigrationsDir, err)
-		}
-		applied, err := database.Migrate(ctx, pool, items)
-		if err != nil {
-			closeFn()
-			return nil, nil, fmt.Errorf("migrate database: %w", err)
-		}
-		if len(applied) > 0 {
-			log.Printf("applied migrations %v", applied)
+			return nil, nil, err
 		}
 		userRepository = users.NewPostgresRepository(pool)
 		facilityStore = facilities.NewPostgresStore(pool)
@@ -94,7 +111,13 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 
 	facilityService := facilities.NewServiceWithStore(facilityStore)
 
+	var ready func(context.Context) error
+	if pool != nil {
+		ready = pool.Ping
+	}
 	router := httpapi.NewRouter(httpapi.RouterConfig{
+		Ready:          ready,
+		TrustedProxies: cfg.TrustedProxies,
 		Register: func(api *gin.RouterGroup) {
 			if pool != nil {
 				// Before any route, so that every change is logged.
@@ -105,7 +128,14 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			scheduler := httpapi.RequireRole(httpx.Schedulers...)
 			manager := httpapi.RequireRole(httpx.Managers...)
 
-			auth.NewHandler(authService).Routes(api, authenticated)
+			// LoginBurst attempts at once per client, then one every 6 seconds.
+			burst := cfg.LoginBurst
+			if burst <= 0 {
+				burst = 10
+			}
+			loginLimit := httpapi.NewIPLimiter(6*time.Second, burst, nil)
+			auth.NewHandler(authService).Routes(api, authenticated, loginLimit.Middleware())
+			sso.NewHandler(sso.New(cfg.SSO), userService, authService).Routes(api, loginLimit.Middleware())
 			userHandler := users.NewHandler(userService)
 			userHandler.SelfRoutes(authenticated)
 			userHandler.Routes(authenticated.Group("", httpapi.RequireRole(UserAdminRoles...)))
@@ -121,6 +151,8 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			schedulers := authenticated.Group("", httpapi.RequireRole(schedules.SchedulerRoles...))
 			if pool == nil {
 				schedules.UnavailableRoutes(schedulers)
+				schedules.UnavailableReviewRoutes(authenticated.Group("", httpapi.RequireRole(schedules.ReviewerRoles...)))
+				schedules.UnavailablePublicRoutes(authenticated)
 				return
 			}
 			handler := schedules.NewHandler(scheduleService)
@@ -129,6 +161,10 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			handler.PublicRoutes(authenticated)
 
 			academic.NewHandler(pool).Routes(authenticated, admin, scheduler)
+			// Calendar apps refresh feeds often; 60 at once, then one a second.
+			feedLimit := httpapi.NewIPLimiter(time.Second, 60, nil)
+			calendar.NewHandler(pool, cfg.Location).Routes(authenticated, api, feedLimit.Middleware())
+			imports.NewHandler(pool).Routes(authenticated, httpapi.RequireRole(slices.Concat(httpx.Schedulers, []string{"facility_manager"})...))
 			faculty.NewHandler(pool).Routes(authenticated, scheduler)
 			exams.NewHandler(pool, notifier).Routes(authenticated, scheduler, admin)
 			inventory.NewHandler(pool, notifier).Routes(authenticated, manager)

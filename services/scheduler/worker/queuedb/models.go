@@ -33,6 +33,13 @@ type AuditLog struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type CalendarFeed struct {
+	UserID     pgtype.UUID
+	TokenHash  []byte
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+}
+
 type Course struct {
 	ID           int64
 	DepartmentID int64

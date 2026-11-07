@@ -23,8 +23,16 @@ func newClient(t *testing.T) client { return newClientWith(t, "") }
 
 func newClientWith(t *testing.T, databaseURL string) client {
 	t.Helper()
+	// Tests sign in many times from one address; TestLoginRateLimit covers
+	// the limit itself.
+	return newClientWithConfig(t, databaseURL, 1000)
+}
+
+func newClientWithConfig(t *testing.T, databaseURL string, loginBurst int) client {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router, closeApp, err := New(context.Background(), config.Config{
+		LoginBurst:    loginBurst,
 		DatabaseURL:   databaseURL,
 		MigrationsDir: pgtest.MigrationsDir(),
 		JWTSecret:     []byte("test-secret-that-is-at-least-32-bytes-long"),
@@ -191,6 +199,16 @@ func TestScheduleJobsNeedADatabase(t *testing.T) {
 	if code, _ := c.do(http.MethodPost, "/api/v1/schedules/jobs", root, scheduleBody); code != http.StatusServiceUnavailable {
 		t.Fatalf("without a database: expected 503, got %d", code)
 	}
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/timetables/1/approve"},
+		{http.MethodPost, "/api/v1/timetables/1/reject"},
+		{http.MethodPost, "/api/v1/timetables/1/publish"},
+		{http.MethodGet, "/api/v1/terms/1/timetable"},
+	} {
+		if code, _ := c.do(route.method, route.path, root, `{}`); code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s without a database: expected 503, got %d", route.method, route.path, code)
+		}
+	}
 }
 
 func TestScheduleJobs(t *testing.T) {
@@ -230,5 +248,17 @@ func TestScheduleJobs(t *testing.T) {
 	code, body = c.do(http.MethodGet, "/api/v1/schedules/jobs", root, "")
 	if code != http.StatusOK || len(body["data"].([]any)) != 1 {
 		t.Fatalf("list: %d %v", code, body)
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	c := newClientWithConfig(t, "", 3)
+	codes := []int{}
+	for range 4 {
+		code, _ := c.do(http.MethodPost, "/api/v1/auth/login", "", `{"email":"nobody@example.com","password":"wrong-password"}`)
+		codes = append(codes, code)
+	}
+	if codes[2] != http.StatusUnauthorized || codes[3] != http.StatusTooManyRequests {
+		t.Fatalf("expected 401s then 429 once over the limit, got %v", codes)
 	}
 }

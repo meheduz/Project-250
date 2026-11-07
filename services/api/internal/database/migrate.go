@@ -121,3 +121,40 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, items []Migration) ([]int,
 	}
 	return done, nil
 }
+
+// RequireCurrent checks, without changing anything, that every migration in
+// fsys has been applied unchanged. The API calls it at startup when migrations
+// run as a separate step, so it never serves requests against an old schema.
+func RequireCurrent(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
+	items, err := LoadMigrations(fsys)
+	if err != nil {
+		return err
+	}
+	applied := map[int]string{}
+	rows, err := pool.Query(ctx, "SELECT version, checksum FROM schema_migrations")
+	if err != nil {
+		return fmt.Errorf("read schema_migrations (run \"campusflow-api migrate\" first): %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version int
+		var sum string
+		if err := rows.Scan(&version, &sum); err != nil {
+			return err
+		}
+		applied[version] = sum
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, item := range items {
+		sum, ok := applied[item.Version]
+		if !ok {
+			return fmt.Errorf("migration %03d_%s is not applied: run \"campusflow-api migrate\" first", item.Version, item.Name)
+		}
+		if sum != checksum(item.SQL) {
+			return fmt.Errorf("migration %03d_%s was edited after it was applied", item.Version, item.Name)
+		}
+	}
+	return nil
+}

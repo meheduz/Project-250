@@ -50,9 +50,6 @@ func (h *Handler) PublicRoutes(router *gin.RouterGroup) {
 // UnavailableRoutes answers 503 when there is no database, because without
 // one no worker could ever pick a job up.
 func UnavailableRoutes(router *gin.RouterGroup) {
-	unavailable := func(c *gin.Context) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "timetable generation needs PostgreSQL (set CAMPUSFLOW_DATABASE_URL) and a running scheduler worker"})
-	}
 	router.POST("/schedules/jobs", unavailable)
 	router.POST("/terms/:id/generate", unavailable)
 	router.GET("/schedules/jobs", unavailable)
@@ -60,6 +57,22 @@ func UnavailableRoutes(router *gin.RouterGroup) {
 	router.POST("/timetables", unavailable)
 	router.GET("/timetables", unavailable)
 	router.GET("/timetables/:id", unavailable)
+}
+
+// UnavailableReviewRoutes mirrors ReviewRoutes without a database.
+func UnavailableReviewRoutes(router *gin.RouterGroup) {
+	router.POST("/timetables/:id/approve", unavailable)
+	router.POST("/timetables/:id/reject", unavailable)
+	router.POST("/timetables/:id/publish", unavailable)
+}
+
+// UnavailablePublicRoutes mirrors PublicRoutes without a database.
+func UnavailablePublicRoutes(router *gin.RouterGroup) {
+	router.GET("/terms/:id/timetable", unavailable)
+}
+
+func unavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "timetables need PostgreSQL (set CAMPUSFLOW_DATABASE_URL) and a running scheduler worker"})
 }
 
 func (h *Handler) queue(c *gin.Context) {

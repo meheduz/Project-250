@@ -15,8 +15,10 @@ function Panel({ title, href, empty, items }: { title: string; href: string; emp
     <Card className="flex flex-col">
       <div className="flex items-baseline justify-between border-b border-slate-100 px-5 py-3">
         <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
-        <Link href={href} className="text-sm font-medium text-indigo-700 hover:underline" aria-label={`All: ${title}`}>
-          View all
+        {/* The visible words start the accessible name (WCAG 2.5.3), so voice
+            control users can say "click View all". */}
+        <Link href={href} className="text-sm font-medium text-indigo-700 hover:underline">
+          View all<span className="sr-only"> {title.toLowerCase()}</span>
         </Link>
       </div>
       {items.length === 0 ? (

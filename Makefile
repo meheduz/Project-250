@@ -31,7 +31,8 @@ web-test:
 check: api-build api-test scheduler-test web-typecheck web-test
 
 db-up:
-	docker compose up -d postgres
+	scripts/generate-secrets.sh
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres
 
 db-down:
 	docker compose down

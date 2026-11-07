@@ -1486,6 +1486,149 @@ paths:
         '200':
           description: OK
           content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Enrolment' } } } } }
+  /auth/oidc:
+    get:
+      tags: [Auth]
+      summary: Whether single sign-on is configured
+      security: []
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: object, properties: { enabled: { type: boolean }, label: { type: string } } } } } } }
+  /auth/oidc/start:
+    post:
+      tags: [Auth]
+      summary: Begin single sign-on (OpenID Connect, authorization code with PKCE)
+      description: >-
+        Returns the identity provider URL and the state, nonce and PKCE verifier. The web app keeps the
+        last three in a short-lived httpOnly cookie and checks the state on return. Rate-limited per client.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: object, properties: { url: { type: string }, state: { type: string }, nonce: { type: string }, verifier: { type: string } } } } } } }
+        '404': { description: Single sign-on is not configured }
+        '502': { description: The identity provider is unavailable }
+  /auth/oidc/callback:
+    post:
+      tags: [Auth]
+      summary: Finish single sign-on and start a session
+      description: >-
+        Exchanges the code, verifies the ID token (signature, issuer, audience, expiry, nonce) and the email
+        (verified, allowed domain), then signs in the existing account with that email. Accounts are never
+        created here. Returns the same token as /auth/login.
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [code, verifier, nonce], properties: { code: { type: string }, verifier: { type: string }, nonce: { type: string } } } } }
+      responses:
+        '200':
+          description: Signed in
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Token' } } } } }
+        '401': { description: The identity provider's answer was rejected }
+        '403': { description: No active account has this email }
+  /calendar/feed:
+    get:
+      tags: [Calendar]
+      summary: Whether you have a calendar subscription link
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/CalendarFeed' } } } } }
+    post:
+      tags: [Calendar]
+      summary: Create or reset your calendar subscription link
+      description: >-
+        Replaces any existing link. The token is returned only here; only its SHA-256 hash is stored.
+        The subscription URL is /api/v1/calendar/{token}.ics (in the web app, /api/calendar/{token}.ics).
+      responses:
+        '201':
+          description: Created
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/CalendarFeed' } } } } }
+    delete:
+      tags: [Calendar]
+      summary: Turn off your calendar subscription link
+      responses:
+        '204': { description: Removed }
+  /calendar/{file}:
+    get:
+      tags: [Calendar]
+      summary: iCalendar feed (RFC 5545)
+      description: >-
+        {file} is the token followed by .ics; the token is the credential, so no session is needed.
+        Holds your published weekly classes (as teacher or student, repeating until the term ends and
+        skipping holidays, in the campus time zone), published exams, your room bookings and term dates.
+        Rate-limited per client.
+      security: []
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string, example: 'dGhpcyBpcyBhIHRva2VuIGV4YW1wbGUgb25seSAxMjM.ics' } }
+      responses:
+        '200':
+          description: OK
+          content: { text/calendar: { schema: { type: string } } }
+        '404': { description: Unknown, revoked or deactivated }
+  /imports:
+    get:
+      tags: [Imports]
+      summary: The CSV imports your role can run, with their columns
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/ImportKind' } } } } } }
+  /imports/{kind}/template:
+    get:
+      tags: [Imports]
+      summary: A blank CSV with the column names
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [schools, departments, programs, courses, sections, rooms, people, offerings] } }
+      responses:
+        '200':
+          description: OK
+          content: { text/csv: { schema: { type: string } } }
+  /imports/{kind}:
+    post:
+      tags: [Imports]
+      summary: Import records from CSV
+      description: >-
+        All or nothing: every row is checked, and nothing is saved unless all rows are valid. Rows are
+        matched to existing records by their natural key (code; email; program, session and name; term,
+        course and section) and updated, otherwise created. Send text/csv (dry run with ?dry_run=true) or
+        JSON {"csv", "dry_run"}. At most 5,000 rows and 1 MB. Roles: rooms need super_admin,
+        department_admin or facility_manager; people need super_admin; offerings need a scheduler role;
+        the rest need super_admin or department_admin. People imports never change an existing account's
+        role, and new accounts have no password (single sign-on, or an administrator sets one).
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [schools, departments, programs, courses, sections, rooms, people, offerings] } }
+        - { name: dry_run, in: query, schema: { type: boolean } }
+      requestBody:
+        required: true
+        content:
+          text/csv: { schema: { type: string } }
+          application/json: { schema: { type: object, required: [csv], properties: { csv: { type: string }, dry_run: { type: boolean } } } }
+      responses:
+        '200':
+          description: Checked (dry run) or saved
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ImportResult' } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Some rows are invalid; nothing was saved
+          content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ImportResult' } } } } }
+  /exports/timetable:
+    get:
+      tags: [Imports]
+      summary: A term's published timetable as CSV
+      description: >-
+        One row per weekly class, with course, section, teacher email and room codes, for loading into a
+        student information system. Needs super_admin, department_admin, hod or facility_manager. Cells that
+        a spreadsheet would treat as formulas are prefixed with an apostrophe.
+      parameters:
+        - { name: term_id, in: query, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content: { text/csv: { schema: { type: string } } }
+        '404': { description: No timetable is published for this term }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -1496,6 +1639,30 @@ components:
     NotFound: { description: Not found }
     Conflict: { description: Resource conflict }
   schemas:
+    CalendarFeed:
+      type: object
+      properties:
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        token: { type: string, description: Only when the link is created }
+    ImportKind:
+      type: object
+      properties:
+        name: { type: string }
+        label: { type: string }
+        description: { type: string }
+        columns: { type: array, items: { type: object, properties: { name: { type: string }, required: { type: boolean }, hint: { type: string } } } }
+    ImportResult:
+      type: object
+      properties:
+        kind: { type: string }
+        dry_run: { type: boolean }
+        saved: { type: boolean }
+        rows: { type: integer }
+        created: { type: integer }
+        updated: { type: integer }
+        errors: { type: array, items: { type: object, properties: { line: { type: integer }, message: { type: string } } } }
     HealthResponse:
       type: object
       required: [status, service]

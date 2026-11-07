@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"log"
+	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"net/http"
-	"time"
 )
 
 type RouterConfig struct {
@@ -14,6 +17,13 @@ type RouterConfig struct {
 	Now     func() time.Time
 	// Register adds routes under /api/<version>.
 	Register func(api *gin.RouterGroup)
+	// Ready reports whether dependencies such as the database answer. When
+	// set, /health returns 503 while it fails.
+	Ready func(ctx context.Context) error
+	// Logf writes one access log line per request. Defaults to log.Printf.
+	Logf func(format string, args ...any)
+	// TrustedProxies may set X-Forwarded-For; see config.TrustedProxies.
+	TrustedProxies []string
 }
 
 func NewRouter(config RouterConfig) *gin.Engine {
@@ -24,12 +34,20 @@ func NewRouter(config RouterConfig) *gin.Engine {
 		config.Now = time.Now
 	}
 	router := gin.New()
-	// Use the TCP peer address as the client IP; no proxy headers are trusted.
-	_ = router.SetTrustedProxies(nil)
-	router.Use(gin.Recovery(), RequestID(), AccessLog(config.Now))
-	router.GET("/health", Health)
+	// Only the listed proxies may set X-Forwarded-For; with none, the client IP
+	// is the TCP peer address.
+	if err := router.SetTrustedProxies(config.TrustedProxies); err != nil {
+		log.Printf("invalid trusted proxies, trusting none: %v", err)
+		_ = router.SetTrustedProxies(nil)
+	}
+	if config.Logf == nil {
+		config.Logf = log.Printf
+	}
+	router.Use(RequestID(), Recover(), AccessLog(config.Now, config.Logf), SecurityHeaders(), LimitBody(MaxBodyBytes))
+	health := HealthCheck(config.Ready)
+	router.GET("/health", health)
 	api := router.Group("/api/" + config.Version)
-	api.GET("/health", Health)
+	api.GET("/health", health)
 	api.GET("/meta", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"version": config.Version, "service": "campusflow-api"})
 	})
@@ -49,12 +67,27 @@ func RequestID() gin.HandlerFunc {
 		c.Next()
 	}
 }
-func AccessLog(now func() time.Time) gin.HandlerFunc {
+
+// AccessLog sets X-Response-Time and logs one line per request. It logs the
+// route pattern rather than the raw path when one matched, and never the
+// query string, so tokens or search terms do not end up in logs.
+func AccessLog(now func() time.Time, logf func(format string, args ...any)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		started := now()
-		c.Next()
 		c.Set("request_started_at", started)
-		c.Header("X-Response-Time", now().Sub(started).String())
+		c.Writer.Header().Set("X-Response-Time", "0s")
+		c.Next()
+		elapsed := now().Sub(started)
+		c.Writer.Header().Set("X-Response-Time", elapsed.String())
+		if logf == nil || strings.HasSuffix(c.FullPath(), "/health") {
+			return
+		}
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched"
+		}
+		logf("request id=%s method=%s route=%s status=%d duration=%s ip=%s user=%s",
+			c.GetString("request_id"), c.Request.Method, route, c.Writer.Status(), elapsed, c.ClientIP(), c.GetString("user_id"))
 	}
 }
 func JSONError(c *gin.Context, status int, message string) {

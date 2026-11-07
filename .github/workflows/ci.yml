@@ -30,14 +30,17 @@ jobs:
     env:
       CAMPUSFLOW_TEST_DATABASE_URL: postgres://postgres:ci-only-password@localhost:5432/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.23'
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          check-latest: true
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Check generated database code is up to date
-        uses: sqlc-dev/setup-sqlc@v4
+        uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
         with:
           sqlc-version: '1.31.1'
       - run: sqlc diff
@@ -45,6 +48,10 @@ jobs:
         run: go test ./...
       - name: Build API
         run: go build ./...
+      - name: Check for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Static analysis
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
   scheduler:
     name: Scheduler checks
@@ -66,14 +73,17 @@ jobs:
     env:
       CAMPUSFLOW_TEST_DATABASE_URL: postgres://postgres:ci-only-password@localhost:5432/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.23'
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          check-latest: true
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Check generated database code is up to date
-        uses: sqlc-dev/setup-sqlc@v4
+        uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
         with:
           sqlc-version: '1.31.1'
       - run: sqlc diff
@@ -81,6 +91,10 @@ jobs:
         run: go test ./...
       - name: Build worker
         run: go build ./cmd/worker
+      - name: Check for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Static analysis
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
   web:
     name: Web checks
@@ -89,15 +103,76 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Install dependencies
-        run: npm ci
+        # Install scripts are a common npm malware vector; none are needed.
+        run: npm ci --ignore-scripts
       - name: Type check
         run: npx tsc --noEmit
       - name: Run tests
         run: npm test
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Build
+        run: npm run build
+
+  images:
+    name: Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build API image
+        run: docker build -f services/api/Dockerfile .
+      - name: Build worker image
+        run: docker build -f services/scheduler/Dockerfile .
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile .
+      - name: Check the Compose file
+        run: |
+          mkdir -p secrets
+          for f in db_superuser_password db_migrator_password db_api_password db_worker_password jwt_secret bootstrap_admin_password oidc_client_secret; do echo ci > secrets/$f; done
+          docker compose config --quiet
+
+  accessibility:
+    name: Accessibility (WCAG 2.1 AA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the stack
+        env:
+          CAMPUSFLOW_BOOTSTRAP_ADMIN_EMAIL: admin@example.com
+        run: |
+          scripts/generate-secrets.sh
+          docker compose -f docker-compose.yml -f deploy/docker-compose.ci.yml up -d --build --wait
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install dependencies
+        working-directory: apps/web
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Check every page with axe
+        working-directory: apps/web
+        run: |
+          export CAMPUSFLOW_E2E_PASSWORD="$(cat ../../secrets/bootstrap_admin_password)"
+          npm run test:a11y
+        env:
+          CAMPUSFLOW_E2E_URL: https://localhost:8443
+          CAMPUSFLOW_E2E_EMAIL: admin@example.com
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --tail 200

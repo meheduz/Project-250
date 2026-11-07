@@ -179,6 +179,22 @@ func (s *Service) Verify(ctx context.Context, email, password string) (auth.Iden
 	return auth.Identity{UserID: user.ID, Role: string(user.Role), Version: user.TokenVersion}, nil
 }
 
+// IdentityByEmail finds the account for an email that an identity provider
+// has already verified (single sign-on). No password is checked.
+func (s *Service) IdentityByEmail(ctx context.Context, email string) (auth.Identity, error) {
+	user, _, err := s.repository.FindByEmail(ctx, strings.ToLower(strings.TrimSpace(email)))
+	if errors.Is(err, ErrNotFound) {
+		return auth.Identity{}, auth.ErrInvalidCredentials
+	}
+	if err != nil {
+		return auth.Identity{}, err
+	}
+	if !user.Active {
+		return auth.Identity{}, auth.ErrInactive
+	}
+	return auth.Identity{UserID: user.ID, Role: string(user.Role), Version: user.TokenVersion}, nil
+}
+
 // Lookup implements auth.Verifier: it reports the role an account holds now,
 // so deactivation and role changes apply to tokens that were already issued.
 func (s *Service) Lookup(ctx context.Context, userID string) (auth.Identity, error) {

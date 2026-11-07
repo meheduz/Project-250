@@ -182,3 +182,10 @@ func Delete(remove func(context.Context, int64) (int64, error)) gin.HandlerFunc 
 		}
 	}
 }
+
+// Describe returns the user-facing message for err when it is a known
+// validation or database constraint error, as Fail would send it.
+func Describe(err error) (string, bool) {
+	known, ok := classify(err)
+	return known.Message, ok
+}

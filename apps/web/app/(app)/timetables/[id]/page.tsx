@@ -104,7 +104,12 @@ function ReviewPanel({ timetable }: { timetable: Timetable }) {
           This is the published timetable for {termName(timetable.term_id)}.{" "}
           <Link href={`/schedule?term=${timetable.term_id}`} className="font-medium text-indigo-700 hover:underline">
             View schedule
-          </Link>
+          </Link>{" "}
+          ·{" "}
+          <a href={`/api/v1/exports/timetable?term_id=${timetable.term_id}`} download className="font-medium text-indigo-700 hover:underline">
+            Download as CSV
+          </a>{" "}
+          (one row per weekly class, for your student information system)
         </p>
       ) : null}
       {timetable.status === "rejected" || timetable.status === "archived" ? <p className="text-sm text-slate-500">No further actions.</p> : null}

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { hasRole, reportRoles, roleLabels, schedulerRoles, teachingRoles, userAdminRoles, type Data, type Role } from "../../lib/types";
+import { hasRole, importRoles, reportRoles, roleLabels, schedulerRoles, teachingRoles, userAdminRoles, type Data, type Role } from "../../lib/types";
 
 type NavItem = { href: string; label: string; roles?: Role[] };
 
@@ -40,6 +40,7 @@ const navGroups: { title?: string; items: NavItem[] }[] = [
     items: [
       { href: "/reports", label: "Reports", roles: reportRoles },
       { href: "/users", label: "Users", roles: userAdminRoles },
+      { href: "/imports", label: "Import data", roles: importRoles },
       { href: "/audit", label: "Audit log", roles: ["super_admin"] },
     ],
   },

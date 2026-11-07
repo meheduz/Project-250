@@ -18,6 +18,8 @@ export const userCreatorRoles: Role[] = ["super_admin", "department_admin"];
 export const reviewerRoles: Role[] = ["super_admin", "department_admin"];
 export const facilityManagerRoles: Role[] = ["super_admin", "department_admin", "facility_manager"];
 export const reportRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
+// Roles that can run at least one kind of CSV import; the API decides which.
+export const importRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
 export const teachingRoles: Role[] = ["super_admin", "department_admin", "hod", "faculty"];
 
 export function hasRole(role: string | undefined, allowed: Role[]): boolean {
@@ -190,3 +192,9 @@ export type Notification = { id: number; kind: string; title: string; message: s
 export type AuditEntry = { id: number; actor_name: string | null; method: string; route: string; path: string; status: number; created_at: string };
 
 export type Data<T> = { data: T };
+
+export type CalendarFeed = { active: boolean; created_at?: string; last_used_at?: string; token?: string };
+
+export type ImportColumn = { name: string; required: boolean; hint: string };
+export type ImportKind = { name: string; label: string; description: string; columns: ImportColumn[] };
+export type ImportResult = { kind: string; dry_run: boolean; saved: boolean; rows: number; created: number; updated: number; errors: { line: number; message: string }[] };

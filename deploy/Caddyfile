@@ -1,0 +1,27 @@
+# Public entry point: TLS, compression and request limits in front of the web
+# app. Set CAMPUSFLOW_DOMAIN to the public host name; Caddy obtains and renews
+# its certificate automatically. With the default "localhost" it uses a local
+# self-signed certificate for testing.
+{$CAMPUSFLOW_DOMAIN:localhost} {
+	encode zstd gzip
+
+	request_body {
+		max_size 2MB
+	}
+
+	header {
+		# The web app sets the full set of security headers; this one must
+		# also cover responses Caddy generates itself.
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		-Server
+	}
+
+	# Caddy ignores X-Forwarded-For sent by clients and sets it to the real
+	# client address, which the web app passes on to the API.
+	reverse_proxy web:3000 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
+	}
+}

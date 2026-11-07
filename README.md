@@ -36,18 +36,42 @@ docs/                  Architecture notes and OpenAPI spec
 
 ## Getting started
 
-Requires Go 1.23, Node.js 22, and Docker.
+Requires Go 1.26, Node.js 22, and Docker.
 
 ```bash
 cp .env.example .env
-make db-up
+make db-up            # creates secrets/ and starts PostgreSQL on localhost
 cd apps/web && npm install && cd ../..
 make check
 ```
 
-Before running anything, set your own values in `.env`: a database password, and `CAMPUSFLOW_JWT_SECRET` (generate one with `openssl rand -hex 32`). To be able to log in, also set the `CAMPUSFLOW_BOOTSTRAP_ADMIN_*` values; that account is created when the API starts.
+`make db-up` runs `scripts/generate-secrets.sh`, which writes random passwords and the token signing key to `secrets/` (ignored by git). Put the database superuser password from `secrets/db_superuser_password` into `CAMPUSFLOW_DATABASE_URL` in `.env`, and set `CAMPUSFLOW_JWT_SECRET` (`openssl rand -hex 32`). To be able to sign in, also set the `CAMPUSFLOW_BOOTSTRAP_ADMIN_*` values; that account is created when the API starts.
 
-Run the API with `make api-run`. For the web app, put `CAMPUSFLOW_API_URL=http://localhost:8080` in `apps/web/.env.local`, run `npm run dev` in `apps/web`, then open http://localhost:3000 and sign in with the bootstrap admin. Run the scheduler worker with `make worker-run`. Or run the database, API and worker together with `docker compose up --build`.
+Run the API with `make api-run`. For the web app, put `CAMPUSFLOW_API_URL=http://localhost:8080` in `apps/web/.env.local`, run `npm run dev` in `apps/web`, then open http://localhost:3000 and sign in with the bootstrap admin. Run the scheduler worker with `make worker-run`.
+
+## Working with other campus systems
+
+CampusFlow sits beside the student information system (Banner, Workday, PeopleSoft, SITS and others) instead of replacing it:
+
+- **CSV import** (Import data, for administrators): schools, departments, programs, courses, sections, rooms, people and course offerings, from your SIS exports. Every import is all or nothing: check a file first to see each problem with its line number, and nothing is saved until every row is valid. Re-importing updates existing records, matched by code or email. Imports never change an existing account's role. People imported this way have no password; they sign in with single sign-on, or after an administrator sets one.
+- **CSV export**: a published timetable downloads as one row per weekly class (course, section, teacher email, room code) to load back into the SIS.
+- **Calendar subscriptions**: on the Account page anyone can create a private link that Google Calendar, Outlook and Apple Calendar subscribe to. It holds their weekly classes (repeating until the term ends and skipping holidays), published exams, room bookings and term dates, in the campus time zone (`CAMPUSFLOW_TIMEZONE`). Only a hash of the link is stored; it can be reset or turned off.
+- **Single sign-on** with OpenID Connect (Microsoft Entra ID, Google Workspace, Okta, Keycloak, or Shibboleth with an OIDC front end): see the `CAMPUSFLOW_OIDC_*` settings in `.env.example`. Register CampusFlow with the redirect URL `https://<your domain>/api/sso/callback`. People sign in to existing accounts, matched by verified email; you can restrict sign-in to your email domains.
+
+## Accessibility
+
+The web app is checked against WCAG 2.1 AA with axe-core on every pull request, at desktop and phone widths. See [docs/accessibility.md](docs/accessibility.md) for what is covered and the manual testing still needed before publishing a VPAT.
+
+## Deploying
+
+`docker compose up -d --build` runs the production-shaped stack:
+
+- **Caddy** is the only service published (ports 80/443). Set `CAMPUSFLOW_DOMAIN` in `.env` to the public host name and point DNS at the server; Caddy obtains and renews the TLS certificate. The web app, API and database are reachable only on the internal network.
+- **Secrets** are files in `secrets/` (create them with `scripts/generate-secrets.sh`), mounted at `/run/secrets`; nothing secret is in environment variables or images. The bootstrap admin password is `secrets/bootstrap_admin_password`; change it after the first sign-in.
+- **Database roles**: on first start the database gets three roles (`db/init/roles.sql`). `campus_migrator` owns the schema and runs migrations in the one-off `migrate` service; the API's `campus_api` can only read and write rows; the worker's `campus_worker` can only use the job queue. The audit log is append-only. For a database created before this, run `db/init/roles.sql` once by hand (see the comment at its top).
+- **Containers** run as non-root users with all Linux capabilities dropped, read-only filesystems, `no-new-privileges` and memory limits. The Go services use distroless images.
+- **Backups**: the `backup` service writes a `pg_dump` daily to the `campusflow-backups` volume and keeps 14 days. Copy that volume off the server (object storage or another machine), and check restores regularly with `scripts/restore-test.sh`. For point-in-time recovery, add WAL archiving (pgBackRest or WAL-G) to an object store.
+- **Login rate limiting** is per client address, which Caddy reports and the web app passes on; the API trusts that header only from the web container.
 
 ## API
 
@@ -81,7 +105,7 @@ The browser never holds the API token. Signing in goes through `/api/session` in
 ## Database
 
 - PostgreSQL is used when `CAMPUSFLOW_DATABASE_URL` is set; otherwise data is kept in memory and lost on restart.
-- On startup the API applies any new files from `db/migrations` in order and records them in `schema_migrations`. It refuses to start if an applied migration file was edited: add a new migration instead.
+- `campusflow-api migrate` applies any new files from `db/migrations` in order and records them in `schema_migrations`. In development the API does this itself on startup; with `CAMPUSFLOW_AUTO_MIGRATE=false` (as in Compose) it only checks the schema is current and refuses to start otherwise. Either way it refuses to run if an applied migration file was edited: add a new migration instead.
 - Queries live in `services/api/internal/store/queries` and Go code is generated from them with [sqlc](https://sqlc.dev) (`make sqlc`). CI fails if the generated code is out of date.
 - The database rejects overlapping bookings of the same room (migration 005), so double-booking is impossible even with several API instances.
 - Tests that need PostgreSQL run when `CAMPUSFLOW_TEST_DATABASE_URL` is set and are skipped otherwise. Each test gets its own temporary database. CI always runs them.
