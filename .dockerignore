@@ -5,5 +5,8 @@
 .env.*
 **/node_modules
 **/.next
-apps
 docs
+**/*.tsbuildinfo
+secrets
+research_notes
+reports

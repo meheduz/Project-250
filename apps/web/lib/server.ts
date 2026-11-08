@@ -1,7 +1,12 @@
 import "server-only";
+import { secureCookies, sessionCookieName } from "./session-cookie";
 
 // Name of the httpOnly cookie that holds the API token. Page scripts never see it.
-export const SESSION_COOKIE = "campusflow_session";
+export const SESSION_COOKIE = sessionCookieName();
+
+// Largest request body forwarded to the API, and how long to wait for it.
+export const MAX_BODY_BYTES = 1024 * 1024;
+export const UPSTREAM_TIMEOUT_MS = 15_000;
 
 export function apiURL(path: string): string {
   const base = process.env.CAMPUSFLOW_API_URL;
@@ -15,18 +20,59 @@ export function cookieOptions(expires?: Date) {
   return {
     httpOnly: true,
     sameSite: "strict" as const,
-    secure: process.env.NODE_ENV === "production",
+    secure: secureCookies(),
     path: "/",
     ...(expires ? { expires } : {}),
   };
 }
 
-// sameOrigin rejects cross-site state-changing requests. The SameSite=Strict
-// cookie already blocks most of these; this is a second check.
+// sameOrigin decides whether a state-changing request came from this app's
+// own pages, following the OWASP CSRF cheat sheet: Sec-Fetch-Site first (set
+// by every current browser and impossible for page scripts to forge), then
+// Origin compared with the configured public origin. A request with neither
+// is refused: this app's pages always send them, so only non-browser clients
+// lack both, and those have no business here. SameSite=Strict on the session
+// cookie is a further layer.
 export function sameOrigin(request: Request): boolean {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite) return fetchSite === "same-origin";
   const origin = request.headers.get("origin");
-  if (!origin) return true;
-  return new URL(origin).host === new URL(request.url).host;
+  if (!origin || origin === "null") return false;
+  try {
+    return new URL(origin).host === publicHost(request);
+  } catch {
+    return false;
+  }
+}
+
+// publicHost is the host browsers use for this app. CAMPUSFLOW_APP_ORIGIN is
+// authoritative. Without it the Host header is used; X-Forwarded-Host is
+// ignored because anyone who can reach the server directly could set it.
+function publicHost(request: Request): string {
+  const configured = process.env.CAMPUSFLOW_APP_ORIGIN;
+  if (configured) return new URL(configured).host;
+  return request.headers.get("host") ?? new URL(request.url).host;
+}
+
+// clientIP is the browser's address as the reverse proxy (Caddy) reported it,
+// passed on so the API can rate-limit per client. The API only believes it
+// from this server's address.
+export function clientIP(request: Request): string | undefined {
+  return request.headers.get("x-forwarded-for")?.split(",")[0].trim() || undefined;
+}
+
+// upstreamHeaders are the headers sent to the API with every request.
+export function upstreamHeaders(request: Request, extra: Record<string, string> = {}): Record<string, string> {
+  const ip = clientIP(request);
+  return { ...extra, ...(ip ? { "X-Forwarded-For": ip } : {}) };
+}
+
+// readBody returns the request body, or null when it exceeds MAX_BODY_BYTES.
+export async function readBody(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) return null;
+  const text = await request.text();
+  return new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES ? null : text;
 }
 
 export async function readError(response: Response): Promise<string> {

@@ -1,0 +1,31 @@
+# Weekly dependency updates. The cooldown waits a few days after a release
+# before proposing it, so a hijacked release is usually caught and pulled
+# before it reaches this repository.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /services/api
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }
+    groups: { go-api: { patterns: ["*"] } }
+  - package-ecosystem: gomod
+    directory: /services/scheduler
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }
+    groups: { go-scheduler: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }
+    groups:
+      web-minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: docker
+    directories: [/services/api, /services/scheduler, /apps/web]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 5 }

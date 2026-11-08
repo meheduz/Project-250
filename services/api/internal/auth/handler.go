@@ -13,8 +13,9 @@ func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
 // Routes registers login on public and logout/me on authenticated, which must
 // already run the authentication middleware.
-func (h *Handler) Routes(public, authenticated *gin.RouterGroup) {
-	public.POST("/auth/login", h.login)
+// guards run before login, such as a per-client rate limit.
+func (h *Handler) Routes(public, authenticated *gin.RouterGroup, guards ...gin.HandlerFunc) {
+	public.POST("/auth/login", append(guards, h.login)...)
 	authenticated.POST("/auth/logout", h.logout)
 	authenticated.GET("/auth/me", h.me)
 }

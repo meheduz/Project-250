@@ -90,6 +90,11 @@ func TestTamperedAndForeignTokensAreRejected(t *testing.T) {
 	if _, err := service.ValidateToken(context.Background(), unsigned); err == nil {
 		t.Fatal("unsigned token accepted")
 	}
+	// Correctly signed, but missing the issuer and audience this API sets.
+	foreign, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": "u-1", "role": "super_admin", "jti": "x", "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}).SignedString(service.secret)
+	if _, err := service.ValidateToken(context.Background(), foreign); err == nil {
+		t.Fatal("token without issuer and audience accepted")
+	}
 }
 
 func TestInvalidCredentials(t *testing.T) {

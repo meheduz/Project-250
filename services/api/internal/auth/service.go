@@ -58,6 +58,14 @@ type tokenClaims struct {
 	jwt.RegisteredClaims
 }
 
+// tokenIssuer and tokenAudience are written into every token and required
+// when parsing, so tokens signed with the same key for another purpose are
+// rejected.
+const (
+	tokenIssuer   = "campusflow-api"
+	tokenAudience = "campusflow-web"
+)
+
 // Service issues and checks signed session tokens (JWT, HS256).
 type Service struct {
 	verifier Verifier
@@ -112,6 +120,15 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Token, error) {
 	return s.issue(identity, now)
 }
 
+// IssueFor starts a session for an identity proven some other way than a
+// password, such as single sign-on. The caller must have verified it.
+func (s *Service) IssueFor(identity Identity) (Token, error) {
+	if identity.UserID == "" {
+		return Token{}, ErrInvalidCredentials
+	}
+	return s.issue(identity, s.now())
+}
+
 func (s *Service) issue(identity Identity, now time.Time) (Token, error) {
 	id, err := randomID()
 	if err != nil {
@@ -123,6 +140,8 @@ func (s *Service) issue(identity Identity, now time.Time) (Token, error) {
 		Version: identity.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        id,
+			Issuer:    tokenIssuer,
+			Audience:  jwt.ClaimStrings{tokenAudience},
 			Subject:   identity.UserID,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(expires),
@@ -149,6 +168,9 @@ func (s *Service) parse(value string) (tokenClaims, error) {
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithTimeFunc(s.now),
 		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithIssuer(tokenIssuer),
+		jwt.WithAudience(tokenAudience),
 	)
 	if errors.Is(err, jwt.ErrTokenExpired) {
 		return tokenClaims{}, ErrTokenExpired
