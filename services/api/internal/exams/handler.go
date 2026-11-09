@@ -31,6 +31,7 @@ func NewHandler(pool *pgxpool.Pool, notify *notifications.Notifier) *Handler {
 func (h *Handler) Routes(router *gin.RouterGroup, scheduler, admin gin.HandlerFunc) {
 	router.GET("/exams", h.list)
 	router.POST("/exams", scheduler, h.create)
+	router.POST("/exams/allocate", scheduler, h.allocate)
 	router.POST("/exams/:id/publish", admin, h.publish)
 	router.POST("/exams/:id/cancel", scheduler, h.cancel)
 }
@@ -45,6 +46,20 @@ type input struct {
 	FacilityID int64     `json:"facility_id" binding:"required,min=1"`
 	StartsAt   time.Time `json:"starts_at" binding:"required"`
 	EndsAt     time.Time `json:"ends_at" binding:"required"`
+}
+
+func (h *Handler) allocate(c *gin.Context) {
+	in, ok := httpx.Bind[input](c)
+	if !ok {
+		return
+	}
+	if !in.EndsAt.After(in.StartsAt) || in.StartsAt.Before(time.Now()) {
+		httpx.Fail(c, httpx.Invalid("an exam must start in the future and end after it starts"))
+		return
+	}
+	in.FacilityID = 0
+	item, err := h.schedule(c.Request.Context(), httpx.UserID(c), in)
+	httpx.Reply(c, http.StatusCreated, item, err)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -78,13 +93,41 @@ func (h *Handler) schedule(ctx context.Context, actor string, in input) (dbgen.C
 		if err != nil {
 			return err
 		}
-		if _, err := q.LockFacility(ctx, in.FacilityID); err != nil {
+		facilityID := in.FacilityID
+		if facilityID == 0 {
+			// Pick the smallest suitable free room. The row lock makes the
+			// selection safe when two exam allocations run concurrently.
+			row := tx.QueryRow(ctx, `
+				SELECT f.id, f.name, f.capacity, f.is_laboratory
+				FROM facilities f
+				WHERE f.is_active AND f.capacity >= $1
+				  AND NOT EXISTS (
+					SELECT 1 FROM facility_reservations r
+					WHERE r.facility_id = f.id AND r.starts_at < $3 AND r.ends_at > $2
+				  )
+				ORDER BY f.capacity, f.id
+				FOR UPDATE OF f LIMIT 1`, candidate.StudentCount, starts, ends)
+			var roomID int64
+			var roomName string
+			var capacity int32
+			var laboratory bool
+			if err := row.Scan(&roomID, &roomName, &capacity, &laboratory); err == pgx.ErrNoRows {
+				return httpx.Conflict("no suitable room is available for this exam")
+			} else if err != nil {
+				return err
+			}
+			facilityID = roomID
+			_ = roomName
+			_ = capacity
+			_ = laboratory
+		}
+		if _, err := q.LockFacility(ctx, facilityID); err != nil {
 			if err == pgx.ErrNoRows {
 				return httpx.Invalid("the room does not exist")
 			}
 			return err
 		}
-		room, err := q.GetFacility(ctx, in.FacilityID)
+		room, err := q.GetFacility(ctx, facilityID)
 		if err != nil {
 			return err
 		}
@@ -92,13 +135,13 @@ func (h *Handler) schedule(ctx context.Context, actor string, in input) (dbgen.C
 			return httpx.Conflict(fmt.Sprintf("%s cannot seat the section's %d students", room.Name, candidate.StudentCount))
 		}
 		booking, err := q.CreateReservation(ctx, dbgen.CreateReservationParams{
-			FacilityID: in.FacilityID, ReservedBy: user, StartsAt: starts, EndsAt: ends, Purpose: "Exam: " + candidate.CourseCode,
+			FacilityID: facilityID, ReservedBy: user, StartsAt: starts, EndsAt: ends, Purpose: "Exam: " + candidate.CourseCode,
 		})
 		if err != nil {
 			return err
 		}
 		exam, err = q.CreateExam(ctx, dbgen.CreateExamParams{
-			OfferingID: in.OfferingID, SectionID: candidate.SectionID, FacilityID: in.FacilityID,
+			OfferingID: in.OfferingID, SectionID: candidate.SectionID, FacilityID: facilityID,
 			ReservationID: booking.ID, StartsAt: starts, EndsAt: ends, CreatedBy: actor,
 		})
 		return err
