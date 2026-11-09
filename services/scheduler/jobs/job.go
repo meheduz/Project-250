@@ -29,6 +29,7 @@ type Request struct {
 	Slots       []domain.Slot           `json:"slots"`
 	Rooms       []domain.Room           `json:"rooms,omitempty"`
 	Unavailable []domain.Unavailability `json:"unavailable,omitempty"`
+	Preferences []domain.Preference     `json:"preferences,omitempty"`
 }
 
 // Size limits keep one request from tying up a worker or the database.
@@ -43,7 +44,7 @@ const (
 func (r Request) SolverRequest() solver.Request { return r.solverRequest() }
 
 func (r Request) solverRequest() solver.Request {
-	return solver.Request{Offerings: r.Offerings, Slots: r.Slots, Rooms: r.Rooms, Unavailable: r.Unavailable}
+	return solver.Request{Offerings: r.Offerings, Slots: r.Slots, Rooms: r.Rooms, Unavailable: r.Unavailable, Preferences: r.Preferences}
 }
 
 type Job struct {
