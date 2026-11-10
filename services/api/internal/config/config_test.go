@@ -92,6 +92,27 @@ func TestTrustedProxiesAndMigrations(t *testing.T) {
 	}
 }
 
+func TestProxySecretAndMigratorURL(t *testing.T) {
+	cfg, err := fromLookup(lookup(map[string]string{
+		"CAMPUSFLOW_JWT_SECRET":                 secret,
+		"CAMPUSFLOW_PROXY_SECRET":               secret,
+		"CAMPUSFLOW_MIGRATOR_DATABASE_URL":      "postgres://campus_migrator.ref@pooler.example:5432/postgres?sslmode=require",
+		"CAMPUSFLOW_MIGRATOR_DATABASE_PASSWORD": "p@ss",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ProxySecret != secret {
+		t.Fatalf("proxy secret not read: %q", cfg.ProxySecret)
+	}
+	if cfg.MigratorDatabaseURL != "postgres://campus_migrator.ref:p%40ss@pooler.example:5432/postgres?sslmode=require" {
+		t.Fatalf("migrator password not placed in URL: %s", cfg.MigratorDatabaseURL)
+	}
+	if _, err := fromLookup(lookup(map[string]string{"CAMPUSFLOW_JWT_SECRET": secret, "CAMPUSFLOW_PROXY_SECRET": "short"})); err == nil {
+		t.Fatal("short proxy secret accepted")
+	}
+}
+
 func TestTimezone(t *testing.T) {
 	cfg, err := fromLookup(lookup(map[string]string{"CAMPUSFLOW_JWT_SECRET": secret}))
 	if err != nil || cfg.Location != time.UTC {

@@ -118,6 +118,7 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 	router := httpapi.NewRouter(httpapi.RouterConfig{
 		Ready:          ready,
 		TrustedProxies: cfg.TrustedProxies,
+		ProxySecret:    cfg.ProxySecret,
 		Register: func(api *gin.RouterGroup) {
 			if pool != nil {
 				// Before any route, so that every change is logged.

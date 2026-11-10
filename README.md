@@ -73,6 +73,10 @@ The web app is checked against WCAG 2.1 AA with axe-core on every pull request, 
 - **Backups**: the `backup` service writes a `pg_dump` daily to the `campusflow-backups` volume and keeps 14 days. Copy that volume off the server (object storage or another machine), and check restores regularly with `scripts/restore-test.sh`. For point-in-time recovery, add WAL archiving (pgBackRest or WAL-G) to an object store.
 - **Login rate limiting** is per client address, which Caddy reports and the web app passes on; the API trusts that header only from the web container.
 
+### Hosted: Supabase, Render and Vercel
+
+To run without your own server, the database can live on Supabase, the API and timetable worker on Render (`render.yaml`), and the web app on Vercel (root directory `apps/web`). See [docs/deploy-cloud.md](docs/deploy-cloud.md) for the steps and the settings each service needs.
+
 ## API
 
 The implemented endpoints are documented in `docs/openapi.yaml`. Log in with `POST /api/v1/auth/login` and send the returned token as `Authorization: Bearer <token>`.
