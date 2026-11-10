@@ -30,6 +30,18 @@ type Config struct {
 	// TrustedProxies lists the addresses (IPs or CIDRs) allowed to set
 	// X-Forwarded-For, such as the web app's network. Empty trusts none.
 	TrustedProxies []string
+	// ProxySecret (CAMPUSFLOW_PROXY_SECRET), when set, is a shared secret
+	// the web app sends with every request. The API then refuses requests
+	// without it (except health checks) and takes the client address from
+	// the web app's X-CampusFlow-Client-IP header. Use it when the API is
+	// reachable from the internet, as on Render behind a Vercel-hosted web
+	// app, where no fixed proxy address can be trusted.
+	ProxySecret string
+	// MigratorDatabaseURL (CAMPUSFLOW_MIGRATOR_DATABASE_URL) is used by
+	// "campusflow-api migrate" instead of DatabaseURL when set, so one
+	// service can run migrations as the schema owner before it starts as the
+	// least-privilege API role.
+	MigratorDatabaseURL string
 	// Location is the campus time zone (CAMPUSFLOW_TIMEZONE, an IANA name
 	// such as Asia/Dhaka or Europe/London). Timetable times are wall-clock
 	// times in this zone. Defaults to UTC.
@@ -157,6 +169,18 @@ func fromLookup(get func(string) string) (Config, error) {
 			return Config{}, err
 		}
 		cfg.DatabaseURL = withPassword
+	}
+	cfg.MigratorDatabaseURL = get("CAMPUSFLOW_MIGRATOR_DATABASE_URL")
+	if password := get("CAMPUSFLOW_MIGRATOR_DATABASE_PASSWORD"); password != "" && cfg.MigratorDatabaseURL != "" {
+		withPassword, err := setPassword(cfg.MigratorDatabaseURL, password)
+		if err != nil {
+			return Config{}, errors.New("CAMPUSFLOW_MIGRATOR_DATABASE_URL must be a postgres:// URL with a user name to use CAMPUSFLOW_MIGRATOR_DATABASE_PASSWORD")
+		}
+		cfg.MigratorDatabaseURL = withPassword
+	}
+	cfg.ProxySecret = get("CAMPUSFLOW_PROXY_SECRET")
+	if cfg.ProxySecret != "" && len(cfg.ProxySecret) < 32 {
+		return Config{}, errors.New("CAMPUSFLOW_PROXY_SECRET must be at least 32 characters (try: openssl rand -hex 32)")
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"

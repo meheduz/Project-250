@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	// Embeds the time zone database: the distroless image has none.
@@ -23,14 +24,20 @@ import (
 const shutdownGrace = 20 * time.Second
 
 func main() {
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
+	args := os.Args[1:]
+	// A platform that runs commands through the image's entrypoint (Render's
+	// pre-deploy command, for one) passes the binary's own path first.
+	if len(args) > 0 && filepath.Base(args[0]) == "campusflow-api" {
+		args = args[1:]
+	}
+	if len(args) > 0 {
+		switch args[0] {
 		case "migrate":
 			os.Exit(migrate())
 		case "healthcheck":
 			os.Exit(healthcheck())
 		default:
-			log.Fatalf("unknown command %q (expected migrate or healthcheck)", os.Args[1])
+			log.Fatalf("unknown command %q (expected migrate or healthcheck)", args[0])
 		}
 	}
 	if os.Getenv(gin.EnvGinMode) == "" {
@@ -89,13 +96,17 @@ func migrate() int {
 		log.Print(err)
 		return 1
 	}
-	if cfg.DatabaseURL == "" {
-		log.Print("CAMPUSFLOW_DATABASE_URL is required to migrate")
+	url := cfg.MigratorDatabaseURL
+	if url == "" {
+		url = cfg.DatabaseURL
+	}
+	if url == "" {
+		log.Print("CAMPUSFLOW_DATABASE_URL (or CAMPUSFLOW_MIGRATOR_DATABASE_URL) is required to migrate")
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	pool, err := database.Connect(ctx, url)
 	if err != nil {
 		log.Print(err)
 		return 1
