@@ -35,6 +35,16 @@ type Unavailability struct {
 	End       int    `json:"end"`
 }
 
+// Preference describes a soft teaching preference. A solution may violate it,
+// but the optimizer assigns a penalty so better-fitting solutions win.
+type Preference struct {
+	FacultyID         string `json:"faculty_id"`
+	PreferredWeekdays []int  `json:"preferred_weekdays,omitempty"`
+	PreferredStart    int    `json:"preferred_start,omitempty"`
+	PreferredEnd      int    `json:"preferred_end,omitempty"`
+	Weight            int    `json:"weight,omitempty"`
+}
+
 func Overlaps(a, b Slot) bool {
 	return a.Weekday == b.Weekday && a.Start < b.End && b.Start < a.End
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"campusflow/services/api/internal/httpx"
 	"campusflow/services/api/internal/notifications"
@@ -47,9 +48,51 @@ var steps = map[string]step{
 func (h *Handler) Routes(router *gin.RouterGroup) {
 	router.GET("/maintenance", h.list)
 	router.POST("/maintenance", h.create)
+	router.GET("/maintenance/:id/history", h.history)
 	for name, item := range steps {
 		router.POST("/maintenance/:id/"+name, h.move(name, item))
 	}
+}
+
+func (h *Handler) history(c *gin.Context) {
+	id, ok := httpx.ID(c, "id")
+	if !ok {
+		return
+	}
+	rows, err := h.pool.Query(c.Request.Context(), `
+		SELECT h.id, h.actor_id::text, u.full_name, h.from_status, h.to_status,
+		       COALESCE(h.assignee_id::text, ''), h.resolution, h.created_at
+		FROM maintenance_history h JOIN users u ON u.id = h.actor_id
+		WHERE h.request_id = $1 ORDER BY h.created_at DESC`, id)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	defer rows.Close()
+	type entry struct {
+		ID         int64     `json:"id"`
+		ActorID    string    `json:"actor_id"`
+		ActorName  string    `json:"actor_name"`
+		From       string    `json:"from_status"`
+		To         string    `json:"to_status"`
+		AssigneeID string    `json:"assignee_id"`
+		Resolution string    `json:"resolution"`
+		CreatedAt  time.Time `json:"created_at"`
+	}
+	result := []entry{}
+	for rows.Next() {
+		var item entry
+		if err := rows.Scan(&item.ID, &item.ActorID, &item.ActorName, &item.From, &item.To, &item.AssigneeID, &item.Resolution, &item.CreatedAt); err != nil {
+			httpx.Fail(c, err)
+			return
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.Reply(c, http.StatusOK, result, nil)
 }
 
 func (h *Handler) list(c *gin.Context) {
@@ -135,7 +178,11 @@ func (h *Handler) apply(c *gin.Context, id int64, name string, next step, in mov
 		if name == "resolve" {
 			resolution = in.Resolution
 		}
-		return q.UpdateMaintenance(ctx, dbgen.UpdateMaintenanceParams{ID: id, Status: next.to, AssigneeID: assignee, Resolution: resolution})
+		if err := q.UpdateMaintenance(ctx, dbgen.UpdateMaintenanceParams{ID: id, Status: next.to, AssigneeID: assignee, Resolution: resolution}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO maintenance_history (request_id, actor_id, from_status, to_status, assignee_id, resolution) VALUES ($1, $2::uuid, $3, $4, NULLIF($5, '')::uuid, $6)`, id, actor, request.Status, next.to, assignee, resolution)
+		return err
 	})
 	if err != nil {
 		httpx.Fail(c, err)

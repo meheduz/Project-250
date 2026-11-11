@@ -207,6 +207,26 @@ func TestScorePenalizesDenseDays(t *testing.T) {
 	}
 }
 
+func TestScoreHonorsFacultyPreferences(t *testing.T) {
+	offerings := map[int64]domain.Offering{1: {ID: 1, FacultyID: "faculty-1"}}
+	assignments := []Assignment{{OfferingID: 1, Slot: slot(2, 8, 1)}}
+	preferences := []domain.Preference{{FacultyID: "faculty-1", PreferredWeekdays: []int{1}, PreferredStart: 9, PreferredEnd: 11, Weight: 3}}
+	if scoreWithPreferences(assignments, offerings, preferences) != 6 {
+		t.Fatalf("expected day and time penalties")
+	}
+}
+
+func TestGenerateReturnsPreferenceScore(t *testing.T) {
+	request := Request{Offerings: []domain.Offering{{ID: 1, FacultyID: "f", RequiredSlots: 1}}, Slots: []domain.Slot{slot(1, 8, 1), slot(2, 10, 1)}, Preferences: []domain.Preference{{FacultyID: "f", PreferredWeekdays: []int{2}, PreferredStart: 10, PreferredEnd: 11}}}
+	result, err := GenerateValidated(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Score != 0 || result.Assignments[0].Slot.Weekday != 2 {
+		t.Fatalf("preference was not optimized: %+v", result)
+	}
+}
+
 func TestWeekdayAndTimeBoundaries(t *testing.T) {
 	for day := 1; day <= 7; day++ {
 		if !IsWeekdayValid(day) {

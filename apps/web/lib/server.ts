@@ -62,8 +62,20 @@ export function clientIP(request: Request): string | undefined {
 }
 
 // upstreamHeaders are the headers sent to the API with every request.
+//
+// With CAMPUSFLOW_PROXY_SECRET set (the web app on Vercel, the API on the
+// internet), every request carries that secret, which the API requires, and
+// the browser's address goes in X-CampusFlow-Client-IP, which the API believes
+// only next to the secret. On Vercel, X-Forwarded-For is set by Vercel's edge
+// and holds the real client address. Without the secret (Docker Compose), the
+// address goes in X-Forwarded-For, which the API believes only from this
+// server's fixed address.
 export function upstreamHeaders(request: Request, extra: Record<string, string> = {}): Record<string, string> {
   const ip = clientIP(request);
+  const secret = process.env.CAMPUSFLOW_PROXY_SECRET;
+  if (secret) {
+    return { ...extra, "X-CampusFlow-Proxy-Secret": secret, ...(ip ? { "X-CampusFlow-Client-IP": ip } : {}) };
+  }
   return { ...extra, ...(ip ? { "X-Forwarded-For": ip } : {}) };
 }
 

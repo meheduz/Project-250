@@ -24,6 +24,9 @@ type RouterConfig struct {
 	Logf func(format string, args ...any)
 	// TrustedProxies may set X-Forwarded-For; see config.TrustedProxies.
 	TrustedProxies []string
+	// ProxySecret, when set, is required on every request except health
+	// checks; see ProxyAuth.
+	ProxySecret string
 }
 
 func NewRouter(config RouterConfig) *gin.Engine {
@@ -43,7 +46,7 @@ func NewRouter(config RouterConfig) *gin.Engine {
 	if config.Logf == nil {
 		config.Logf = log.Printf
 	}
-	router.Use(RequestID(), Recover(), AccessLog(config.Now, config.Logf), SecurityHeaders(), LimitBody(MaxBodyBytes))
+	router.Use(RequestID(), Recover(), AccessLog(config.Now, config.Logf), SecurityHeaders(), ProxyAuth(config.ProxySecret), LimitBody(MaxBodyBytes))
 	health := HealthCheck(config.Ready)
 	router.GET("/health", health)
 	api := router.Group("/api/" + config.Version)

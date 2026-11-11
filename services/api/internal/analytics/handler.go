@@ -10,13 +10,23 @@ import (
 	"campusflow/services/api/internal/store/dbgen"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const maxWindow = 366 * 24 * time.Hour
 
-type Handler struct{ q *dbgen.Queries }
+type Handler struct {
+	q    *dbgen.Queries
+	pool *pgxpool.Pool
+}
 
-func NewHandler(db dbgen.DBTX) *Handler { return &Handler{q: dbgen.New(db)} }
+func NewHandler(db dbgen.DBTX) *Handler {
+	handler := &Handler{q: dbgen.New(db)}
+	if pool, ok := db.(*pgxpool.Pool); ok {
+		handler.pool = pool
+	}
+	return handler
+}
 
 // Routes expects router to require a role that may see reports.
 func (h *Handler) Routes(router *gin.RouterGroup) {
@@ -24,6 +34,46 @@ func (h *Handler) Routes(router *gin.RouterGroup) {
 	router.GET("/reports/workload", h.workload)
 	router.GET("/reports/equipment", h.equipment)
 	router.GET("/reports/maintenance", httpx.List(h.q.MaintenanceReport))
+	router.GET("/reports/scheduling", h.scheduling)
+}
+
+func (h *Handler) scheduling(c *gin.Context) {
+	if h.pool == nil {
+		httpx.Fail(c, httpx.Error{Status: http.StatusServiceUnavailable, Message: "scheduling reports need PostgreSQL"})
+		return
+	}
+	rows, err := h.pool.Query(c.Request.Context(), `
+		SELECT term_id, COUNT(*)::int,
+		       COUNT(*) FILTER (WHERE status = 'published')::int,
+		       COALESCE(AVG(score), 0)::float8,
+		       COALESCE(MIN(score), 0)::int,
+		       COALESCE(MAX(score), 0)::int,
+		       COALESCE(SUM(jsonb_array_length(sessions)), 0)::int
+		FROM timetables GROUP BY term_id ORDER BY term_id DESC`)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	defer rows.Close()
+	type item struct {
+		TermID            int64   `json:"term_id"`
+		Timetables        int     `json:"timetables"`
+		Published         int     `json:"published"`
+		AverageScore      float64 `json:"average_score"`
+		BestScore         int     `json:"best_score"`
+		WorstScore        int     `json:"worst_score"`
+		ScheduledSessions int     `json:"scheduled_sessions"`
+	}
+	result := []item{}
+	for rows.Next() {
+		var value item
+		if err := rows.Scan(&value.TermID, &value.Timetables, &value.Published, &value.AverageScore, &value.BestScore, &value.WorstScore, &value.ScheduledSessions); err != nil {
+			httpx.Fail(c, err)
+			return
+		}
+		result = append(result, value)
+	}
+	httpx.Reply(c, http.StatusOK, result, rows.Err())
 }
 
 // rooms reports booked hours between from and to (dates, to inclusive).

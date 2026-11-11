@@ -16,6 +16,7 @@ var ErrStopped = errors.New("timetable search stopped")
 
 // checkEvery is how many search steps run between context checks.
 const checkEvery = 1024
+const maxOptimizationSteps = 100000
 
 type Request struct {
 	Offerings []domain.Offering `json:"offerings"`
@@ -25,6 +26,7 @@ type Request struct {
 	Rooms []domain.Room `json:"rooms,omitempty"`
 	// Unavailable lists times faculty cannot teach.
 	Unavailable []domain.Unavailability `json:"unavailable,omitempty"`
+	Preferences []domain.Preference     `json:"preferences,omitempty"`
 }
 type Assignment struct {
 	OfferingID int64       `json:"offering_id"`
@@ -139,14 +141,56 @@ func GenerateContext(ctx context.Context, request Request) (Result, error) {
 	}
 
 	assignments := make([]Assignment, 0, len(sessions))
-	found := p.search(sessions, request.Slots, &assignments)
+	best := make([]Assignment, 0, len(sessions))
+	bestScore := int(^uint(0) >> 1)
+	found := p.searchBest(sessions, request.Slots, &assignments, &best, &bestScore, request.Preferences)
 	if p.stopped != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrStopped, p.stopped)
 	}
 	if !found {
 		return Result{}, ErrNoSolution
 	}
-	return Result{Assignments: assignments, Score: score(assignments)}, nil
+	return Result{Assignments: best, Score: bestScore}, nil
+}
+
+// searchBest enumerates feasible solutions and retains the lowest-penalty one.
+// Hard constraints are still checked before this function evaluates any soft
+// preference, so preferences can never make an invalid timetable acceptable.
+func (p *problem) searchBest(sessions []domain.Offering, slots []domain.Slot, current, best *[]Assignment, bestScore *int, preferences []domain.Preference) bool {
+	p.steps++
+	if p.steps > maxOptimizationSteps {
+		return false
+	}
+	if p.steps%checkEvery == 0 && p.ctx != nil {
+		if err := p.ctx.Err(); err != nil {
+			p.stopped = err
+			return false
+		}
+	}
+	if len(*current) == len(sessions) {
+		candidateScore := scoreWithPreferences(*current, p.offerings, preferences)
+		if candidateScore < *bestScore {
+			*bestScore = candidateScore
+			*best = append((*best)[:0], (*current)...)
+		}
+		return true
+	}
+	found := false
+	offering := sessions[len(*current)]
+	for _, candidate := range slots {
+		if !p.allowed(candidate, offering, *current) {
+			continue
+		}
+		*current = append(*current, Assignment{OfferingID: offering.ID, Slot: candidate})
+		if p.searchBest(sessions, slots, current, best, bestScore, preferences) {
+			found = true
+		}
+		*current = (*current)[:len(*current)-1]
+		if p.stopped != nil {
+			return false
+		}
+	}
+	return found
 }
 
 func (p *problem) search(sessions []domain.Offering, slots []domain.Slot, result *[]Assignment) bool {
@@ -192,6 +236,57 @@ func score(assignments []Assignment) int {
 		}
 	}
 	return penalty
+}
+
+// scoreWithPreferences returns a lower-is-better penalty. It keeps the hard
+// constraint solver deterministic while making soft preferences measurable.
+func scoreWithPreferences(assignments []Assignment, offerings map[int64]domain.Offering, preferences []domain.Preference) int {
+	penalty := score(assignments)
+	byFacultyDay := map[string]map[int][]Assignment{}
+	for _, assignment := range assignments {
+		faculty := offerings[assignment.OfferingID].FacultyID
+		if byFacultyDay[faculty] == nil {
+			byFacultyDay[faculty] = map[int][]Assignment{}
+		}
+		byFacultyDay[faculty][assignment.Slot.Weekday] = append(byFacultyDay[faculty][assignment.Slot.Weekday], assignment)
+	}
+	for _, preference := range preferences {
+		weight := preference.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		for _, days := range byFacultyDay[preference.FacultyID] {
+			for _, assignment := range days {
+				if len(preference.PreferredWeekdays) > 0 && !containsInt(preference.PreferredWeekdays, assignment.Slot.Weekday) {
+					penalty += weight
+				}
+				if preference.PreferredEnd > preference.PreferredStart && (assignment.Slot.Start < preference.PreferredStart || assignment.Slot.End > preference.PreferredEnd) {
+					penalty += weight
+				}
+			}
+		}
+	}
+	for _, days := range byFacultyDay {
+		for _, items := range days {
+			for i := range items {
+				for j := i + 1; j < len(items); j++ {
+					if items[i].Slot.End == items[j].Slot.Start || items[j].Slot.End == items[i].Slot.Start {
+						penalty++
+					}
+				}
+			}
+		}
+	}
+	return penalty
+}
+
+func containsInt(values []int, wanted int) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func CandidateSlots(days, periods, rooms int) []domain.Slot {

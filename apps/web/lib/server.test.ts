@@ -1,5 +1,5 @@
 vi.mock("server-only", () => ({}));
-import { clientIP, readBody, sameOrigin, MAX_BODY_BYTES } from "./server";
+import { clientIP, readBody, sameOrigin, upstreamHeaders, MAX_BODY_BYTES } from "./server";
 
 const request = (headers: Record<string, string>, body?: string) =>
   new Request("http://0.0.0.0:3000/api/v1/facilities", { method: "POST", headers, body });
@@ -29,6 +29,19 @@ describe("sameOrigin", () => {
 });
 
 describe("request helpers", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("forwards the client address in X-Forwarded-For without a proxy secret", () => {
+    expect(upstreamHeaders(request({ "x-forwarded-for": "198.51.100.7" }), { Accept: "x" })).toEqual({ Accept: "x", "X-Forwarded-For": "198.51.100.7" });
+  });
+  it("sends the proxy secret and client address header when a secret is set", () => {
+    vi.stubEnv("CAMPUSFLOW_PROXY_SECRET", "s".repeat(32));
+    expect(upstreamHeaders(request({ "x-forwarded-for": "198.51.100.7, 10.0.0.1" }))).toEqual({
+      "X-CampusFlow-Proxy-Secret": "s".repeat(32),
+      "X-CampusFlow-Client-IP": "198.51.100.7",
+    });
+    expect(upstreamHeaders(request({}))).toEqual({ "X-CampusFlow-Proxy-Secret": "s".repeat(32) });
+  });
   it("takes the client address from the proxy's X-Forwarded-For", () => {
     expect(clientIP(request({ "x-forwarded-for": "198.51.100.7, 10.0.0.1" }))).toBe("198.51.100.7");
     expect(clientIP(request({}))).toBeUndefined();
