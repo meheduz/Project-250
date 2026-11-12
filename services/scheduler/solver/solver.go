@@ -168,7 +168,7 @@ func (p *problem) searchBest(sessions []domain.Offering, slots []domain.Slot, cu
 		}
 	}
 	if len(*current) == len(sessions) {
-		candidateScore := scoreWithPreferences(*current, p.offerings, preferences)
+		candidateScore := scoreWithPreferences(*current, p.offerings, preferences) + roomPenalty(*current, p.offerings, p.rooms)
 		if candidateScore < *bestScore {
 			*bestScore = candidateScore
 			*best = append((*best)[:0], (*current)...)
@@ -177,10 +177,7 @@ func (p *problem) searchBest(sessions []domain.Offering, slots []domain.Slot, cu
 	}
 	found := false
 	offering := sessions[len(*current)]
-	for _, candidate := range slots {
-		if !p.allowed(candidate, offering, *current) {
-			continue
-		}
+	for _, candidate := range p.ranked(slots, offering, *current) {
 		*current = append(*current, Assignment{OfferingID: offering.ID, Slot: candidate})
 		if p.searchBest(sessions, slots, current, best, bestScore, preferences) {
 			found = true
@@ -191,6 +188,102 @@ func (p *problem) searchBest(sessions []domain.Offering, slots []domain.Slot, cu
 		}
 	}
 	return found
+}
+
+// ranked returns the slots the offering may take next, cheapest first, so the
+// first complete timetable the search finds is already a good one and the
+// step budget is spent near it. Ties keep the request's slot order, which
+// keeps the result deterministic.
+func (p *problem) ranked(slots []domain.Slot, offering domain.Offering, current []Assignment) []domain.Slot {
+	type option struct {
+		slot domain.Slot
+		cost int
+	}
+	options := make([]option, 0, len(slots))
+	for _, candidate := range slots {
+		if p.allowed(candidate, offering, current) {
+			options = append(options, option{candidate, p.estimate(candidate, offering, current)})
+		}
+	}
+	sort.SliceStable(options, func(i, j int) bool { return options[i].cost < options[j].cost })
+	result := make([]domain.Slot, len(options))
+	for i, item := range options {
+		result[i] = item.slot
+	}
+	return result
+}
+
+// estimate is the extra penalty a candidate is likely to add: seats left
+// empty, a room already busy that day, and a section or teacher already
+// teaching that day. It only orders the search; roomPenalty and
+// scoreWithPreferences give the exact score.
+func (p *problem) estimate(candidate domain.Slot, offering domain.Offering, current []Assignment) int {
+	cost := wastedSeats(p.rooms[candidate.RoomID], offering)
+	for _, assignment := range current {
+		if assignment.Slot.Weekday != candidate.Weekday {
+			continue
+		}
+		other := p.offerings[assignment.OfferingID]
+		if assignment.Slot.RoomID == candidate.RoomID {
+			cost += 2
+		}
+		if offering.SectionID != 0 && other.SectionID == offering.SectionID {
+			cost++
+		}
+		if offering.FacultyID != "" && other.FacultyID == offering.FacultyID {
+			cost++
+		}
+	}
+	return cost
+}
+
+// seatsPerPoint is how many empty seats cost one penalty point.
+const seatsPerPoint = 10
+
+// roomsPerDayBeforePenalty is how many sessions a room holds in a day before
+// each further one costs a point.
+const roomsPerDayBeforePenalty = 2
+
+// labForTheory is the cost of a class that needs no lab taking a laboratory,
+// which labs then lack for the classes that do need one.
+const labForTheory = 3
+
+// wastedSeats is one point per seatsPerPoint empty seats when the offering's
+// size and the room's capacity are both known, plus labForTheory when a class
+// that needs no lab sits in a laboratory.
+func wastedSeats(room domain.Room, offering domain.Offering) int {
+	cost := 0
+	if room.Laboratory && !offering.NeedsLab {
+		cost += labForTheory
+	}
+	if room.Capacity <= 0 || offering.Students <= 0 || room.Capacity < offering.Students {
+		return cost
+	}
+	return cost + (room.Capacity-offering.Students)/seatsPerPoint
+}
+
+// roomPenalty scores how rooms are used: empty seats in rooms bigger than the
+// class, theory classes in laboratories, and one room carrying more than roomsPerDayBeforePenalty sessions on
+// a day while others could share the load. Lower is better.
+func roomPenalty(assignments []Assignment, offerings map[int64]domain.Offering, rooms map[int64]domain.Room) int {
+	penalty := 0
+	type roomDay struct {
+		room int64
+		day  int
+	}
+	load := map[roomDay]int{}
+	for _, assignment := range assignments {
+		penalty += wastedSeats(rooms[assignment.Slot.RoomID], offerings[assignment.OfferingID])
+		load[roomDay{assignment.Slot.RoomID, assignment.Slot.Weekday}]++
+	}
+	if len(rooms) > 1 {
+		for _, count := range load {
+			if count > roomsPerDayBeforePenalty {
+				penalty += count - roomsPerDayBeforePenalty
+			}
+		}
+	}
+	return penalty
 }
 
 func (p *problem) search(sessions []domain.Offering, slots []domain.Slot, result *[]Assignment) bool {
