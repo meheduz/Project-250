@@ -42,6 +42,12 @@ type Config struct {
 	// service can run migrations as the schema owner before it starts as the
 	// least-privilege API role.
 	MigratorDatabaseURL string
+	// RunWorker (CAMPUSFLOW_RUN_WORKER=true) runs the timetable worker inside
+	// the API process, for hosts with a single free service (Render free).
+	RunWorker bool
+	// WorkerJobTimeout (CAMPUSFLOW_WORKER_JOB_TIMEOUT) limits one solver job
+	// when RunWorker is set. Defaults to 2m.
+	WorkerJobTimeout time.Duration
 	// Location is the campus time zone (CAMPUSFLOW_TIMEZONE, an IANA name
 	// such as Asia/Dhaka or Europe/London). Timetable times are wall-clock
 	// times in this zone. Defaults to UTC.
@@ -179,6 +185,15 @@ func fromLookup(get func(string) string) (Config, error) {
 		cfg.MigratorDatabaseURL = withPassword
 	}
 	cfg.ProxySecret = get("CAMPUSFLOW_PROXY_SECRET")
+	cfg.RunWorker = get("CAMPUSFLOW_RUN_WORKER") == "true"
+	cfg.WorkerJobTimeout = 2 * time.Minute
+	if raw := get("CAMPUSFLOW_WORKER_JOB_TIMEOUT"); raw != "" {
+		timeout, err := time.ParseDuration(raw)
+		if err != nil || timeout <= 0 {
+			return Config{}, fmt.Errorf("CAMPUSFLOW_WORKER_JOB_TIMEOUT must be a positive duration like 2m, got %q", raw)
+		}
+		cfg.WorkerJobTimeout = timeout
+	}
 	if cfg.ProxySecret != "" && len(cfg.ProxySecret) < 32 {
 		return Config{}, errors.New("CAMPUSFLOW_PROXY_SECRET must be at least 32 characters (try: openssl rand -hex 32)")
 	}

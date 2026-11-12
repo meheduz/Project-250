@@ -17,6 +17,7 @@ import (
 	"campusflow/services/api/internal/app"
 	"campusflow/services/api/internal/config"
 	"campusflow/services/api/internal/database"
+	"campusflow/services/scheduler/worker"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,6 +51,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// With a migrator URL, apply migrations as the schema owner before
+	// starting, for hosts without a separate pre-deploy step.
+	if cfg.MigratorDatabaseURL != "" && !cfg.SkipMigrations {
+		if code := migrate(); code != 0 {
+			os.Exit(code)
+		}
+		cfg.SkipMigrations = true
+	}
+
 	router, closeApp, err := app.New(ctx, cfg)
 	if err != nil {
 		log.Fatal(err)
@@ -64,6 +74,19 @@ func main() {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
+	}
+	if cfg.RunWorker && cfg.DatabaseURL != "" {
+		pool, err := database.Connect(ctx, cfg.DatabaseURL)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer pool.Close()
+		go func() {
+			log.Printf("scheduler worker started in the API process (job timeout %s)", cfg.WorkerJobTimeout)
+			if err := worker.New(pool, worker.Config{JobTimeout: cfg.WorkerJobTimeout, PollInterval: 2 * time.Second}).Run(ctx); err != nil {
+				log.Printf("scheduler worker stopped: %v", err)
+			}
+		}()
 	}
 	errs := make(chan error, 1)
 	go func() {
