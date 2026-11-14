@@ -75,20 +75,20 @@ func TestStoreReservations(t *testing.T) {
 		start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 		end := start.Add(time.Hour)
 
-		first, err := service.Reserve(ctx, room.ID, users[0], start, end, "Lecture")
+		first, err := service.Reserve(ctx, room.ID, users[0], start, end, "Lecture", false)
 		if err != nil || first.ReservedBy != users[0] || !first.StartsAt.Equal(start) {
 			t.Fatalf("reserve: %+v %v", first, err)
 		}
-		if _, err := service.Reserve(ctx, room.ID, users[1], start.Add(30*time.Minute), end.Add(time.Hour), "Meeting"); !errors.Is(err, ErrConflict) {
+		if _, err := service.Reserve(ctx, room.ID, users[1], start.Add(30*time.Minute), end.Add(time.Hour), "Meeting", false); !errors.Is(err, ErrConflict) {
 			t.Fatalf("overlap: expected conflict, got %v", err)
 		}
-		if _, err := service.Reserve(ctx, room.ID, users[1], end, end.Add(time.Hour), "Next"); err != nil {
+		if _, err := service.Reserve(ctx, room.ID, users[1], end, end.Add(time.Hour), "Next", false); err != nil {
 			t.Fatalf("back-to-back booking should work: %v", err)
 		}
-		if _, err := service.Reserve(ctx, other.ID, users[1], start, end, "Elsewhere"); err != nil {
+		if _, err := service.Reserve(ctx, other.ID, users[1], start, end, "Elsewhere", false); err != nil {
 			t.Fatalf("same time in another room should work: %v", err)
 		}
-		if _, err := service.Reserve(ctx, 9999, users[0], start, end, "x"); !errors.Is(err, ErrNotFound) {
+		if _, err := service.Reserve(ctx, 9999, users[0], start, end, "x", false); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("missing room: got %v", err)
 		}
 
@@ -130,7 +130,7 @@ func TestStoreRejectsConcurrentDoubleBooking(t *testing.T) {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				_, err := service.Reserve(ctx, room.ID, users[i%2], start, start.Add(time.Hour), "Race")
+				_, err := service.Reserve(ctx, room.ID, users[i%2], start, start.Add(time.Hour), "Race", false)
 				if err == nil {
 					mu.Lock()
 					succeeded++
@@ -143,6 +143,69 @@ func TestStoreRejectsConcurrentDoubleBooking(t *testing.T) {
 		wg.Wait()
 		if succeeded != 1 {
 			t.Fatalf("exactly one of %d simultaneous bookings should win, got %d", attempts, succeeded)
+		}
+	})
+}
+
+func TestStoreBookingApproval(t *testing.T) {
+	stores(t, func(t *testing.T, store Store, users []string) {
+		service := NewServiceWithStore(store)
+		ctx := context.Background()
+		room, err := service.Create(ctx, Input{Name: "Seminar", Code: "SEM-1", Capacity: 40})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now().Add(48 * time.Hour).Truncate(time.Hour)
+		request, err := service.Reserve(ctx, room.ID, users[0], start, start.Add(time.Hour), "Club meeting", true)
+		if err != nil || request.Status != StatusPending {
+			t.Fatalf("request: %+v %v", request, err)
+		}
+		// A pending request holds its time.
+		if _, err := service.Reserve(ctx, room.ID, users[1], start, start.Add(time.Hour), "Clash", false); !errors.Is(err, ErrConflict) {
+			t.Fatalf("clash with pending: got %v", err)
+		}
+		staff, err := service.Reserve(ctx, room.ID, users[1], start.Add(2*time.Hour), start.Add(3*time.Hour), "Lecture", false)
+		if err != nil || staff.Status != StatusApproved {
+			t.Fatalf("staff booking: %+v %v", staff, err)
+		}
+
+		pending, err := service.Pending(ctx)
+		if err != nil || len(pending) != 1 || pending[0].ID != request.ID || pending[0].FacilityCode != "SEM-1" {
+			t.Fatalf("pending: %+v %v", pending, err)
+		}
+		mine, err := service.Mine(ctx, users[0])
+		if err != nil || len(mine) != 1 || mine[0].Status != StatusPending || mine[0].FacilityName != "Seminar" {
+			t.Fatalf("mine: %+v %v", mine, err)
+		}
+
+		approved, err := service.Approve(ctx, request.ID, users[1])
+		if err != nil || approved.Status != StatusApproved {
+			t.Fatalf("approve: %+v %v", approved, err)
+		}
+		if _, err := service.Approve(ctx, request.ID, users[1]); !errors.Is(err, ErrDecided) {
+			t.Fatalf("approve twice: got %v", err)
+		}
+		if _, err := service.Approve(ctx, 9999, users[1]); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("approve unknown: got %v", err)
+		}
+		if _, err := service.Reject(ctx, request.ID); !errors.Is(err, ErrDecided) {
+			t.Fatalf("reject approved: got %v", err)
+		}
+		if pending, _ := service.Pending(ctx); len(pending) != 0 {
+			t.Fatalf("pending after approval: %+v", pending)
+		}
+
+		// Rejecting frees the time.
+		second, err := service.Reserve(ctx, room.ID, users[0], start.Add(4*time.Hour), start.Add(5*time.Hour), "Study group", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected, err := service.Reject(ctx, second.ID)
+		if err != nil || rejected.ReservedBy != users[0] {
+			t.Fatalf("reject: %+v %v", rejected, err)
+		}
+		if _, err := service.Reserve(ctx, room.ID, users[1], start.Add(4*time.Hour), start.Add(5*time.Hour), "Tutorial", false); err != nil {
+			t.Fatalf("book freed time: %v", err)
 		}
 	})
 }

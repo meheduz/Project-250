@@ -15,21 +15,48 @@ WHERE id = $1
 RETURNING id, name, code, capacity, is_laboratory, is_active;
 
 -- name: CreateReservation :one
-INSERT INTO facility_reservations (facility_id, reserved_by, starts_at, ends_at, purpose)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose;
+INSERT INTO facility_reservations (facility_id, reserved_by, starts_at, ends_at, purpose, status)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose, status;
 
 -- name: GetReservation :one
-SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose FROM facility_reservations WHERE id = $1;
+SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose, status FROM facility_reservations WHERE id = $1;
 
 -- name: DeleteReservation :execrows
 DELETE FROM facility_reservations WHERE id = $1;
 
 -- name: ListReservations :many
-SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose
+SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose, status
 FROM facility_reservations
 WHERE facility_id = $1 AND starts_at < sqlc.arg(until) AND sqlc.arg(since) < ends_at
 ORDER BY starts_at;
 
 -- name: LockFacility :one
 SELECT id FROM facilities WHERE id = $1 FOR UPDATE;
+
+-- name: ApproveReservation :one
+UPDATE facility_reservations
+SET status = 'approved', decided_by = $2, decided_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose, status;
+
+-- name: ListPendingReservations :many
+-- Requests that have not started yet, soonest first, with what a reviewer
+-- needs to decide: the room and who asked.
+SELECT r.id, r.facility_id, r.reserved_by, r.starts_at, r.ends_at, r.purpose, r.status,
+       f.name AS facility_name, f.code AS facility_code, u.full_name AS requester_name
+FROM facility_reservations r
+JOIN facilities f ON f.id = r.facility_id
+JOIN users u ON u.id = r.reserved_by
+WHERE r.status = 'pending' AND r.ends_at > now()
+ORDER BY r.starts_at
+LIMIT 200;
+
+-- name: ListUserReservations :many
+SELECT r.id, r.facility_id, r.reserved_by, r.starts_at, r.ends_at, r.purpose, r.status,
+       f.name AS facility_name, f.code AS facility_code, ''::text AS requester_name
+FROM facility_reservations r
+JOIN facilities f ON f.id = r.facility_id
+WHERE r.reserved_by = $1 AND r.ends_at > now()
+ORDER BY r.starts_at
+LIMIT 200;

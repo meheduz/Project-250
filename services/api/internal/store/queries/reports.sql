@@ -5,7 +5,7 @@ SELECT f.id, f.name, f.code,
        COUNT(r.id) AS bookings,
        COALESCE(SUM(EXTRACT(EPOCH FROM (LEAST(r.ends_at, sqlc.arg(until)::timestamptz) - GREATEST(r.starts_at, sqlc.arg(since)::timestamptz))) / 3600) FILTER (WHERE r.id IS NOT NULL), 0)::float8 AS booked_hours
 FROM facilities f
-LEFT JOIN facility_reservations r ON r.facility_id = f.id
+LEFT JOIN facility_reservations r ON r.facility_id = f.id AND r.status = 'approved'
     AND r.starts_at < sqlc.arg(until)::timestamptz AND r.ends_at > sqlc.arg(since)::timestamptz
 WHERE f.is_active
 GROUP BY f.id

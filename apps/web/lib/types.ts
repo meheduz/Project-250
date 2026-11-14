@@ -63,7 +63,18 @@ export type Reservation = {
   starts_at: string;
   ends_at: string;
   purpose: string;
+  // A student's booking is "pending" until a facility manager or
+  // administrator approves it; it still holds its time meanwhile.
+  status: "pending" | "approved";
+  facility_name?: string;
+  facility_code?: string;
+  requester_name?: string;
 };
+
+// bookingNeedsApproval mirrors the API: students' bookings wait for a manager.
+export function bookingNeedsApproval(role: string | undefined): boolean {
+  return role === "student";
+}
 
 export type Slot = { weekday: number; start: number; end: number; room_id: number };
 

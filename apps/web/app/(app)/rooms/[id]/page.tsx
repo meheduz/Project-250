@@ -9,7 +9,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, api, errorMessage } from "../../../../lib/api";
 import { useSession } from "../../../../lib/session";
-import { facilityManagerRoles, hasRole, type Data, type Facility, type Reservation } from "../../../../lib/types";
+import { bookingNeedsApproval, facilityManagerRoles, hasRole, type Data, type Facility, type Reservation } from "../../../../lib/types";
 import { Badge, Button, Card, ErrorBanner, Field, Input, Loading, PageHeader, Table } from "../../../ui";
 import { RecordForm } from "../../../forms";
 import { EmptyState } from "../../dashboard/components";
@@ -28,7 +28,7 @@ type BookValues = z.infer<typeof bookSchema>;
 const dateTime = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
-function BookingForm({ roomId }: { roomId: string }) {
+function BookingForm({ roomId, needsApproval }: { roomId: string; needsApproval: boolean }) {
   const queryClient = useQueryClient();
   const {
     register,
@@ -49,6 +49,7 @@ function BookingForm({ roomId }: { roomId: string }) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["reservations", roomId] });
+      queryClient.invalidateQueries({ queryKey: ["my-reservations"] });
       reset();
     },
   });
@@ -61,10 +62,17 @@ function BookingForm({ roomId }: { roomId: string }) {
           <ErrorBanner message={book.error instanceof ApiError && book.error.status === 409 ? "The room is already booked for part of that time." : errorMessage(book.error)} />
         ) : null}
         {book.isSuccess ? (
-          <p role="status" className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Booked.
-          </p>
+          book.data.data.status === "pending" ? (
+            <p role="status" className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              Request sent. The time is held for you until a facility manager approves it; you will get a notification.
+            </p>
+          ) : (
+            <p role="status" className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+              Booked.
+            </p>
+          )
         ) : null}
+        {needsApproval ? <p className="text-sm text-slate-500">Student bookings need a facility manager&apos;s approval.</p> : null}
         <Field label="Date" htmlFor="date" error={errors.date?.message}>
           <Input id="date" type="date" aria-invalid={!!errors.date} {...register("date")} />
         </Field>
@@ -80,7 +88,7 @@ function BookingForm({ roomId }: { roomId: string }) {
           <Input id="purpose" aria-invalid={!!errors.purpose} {...register("purpose")} />
         </Field>
         <Button type="submit" disabled={book.isPending} className="w-full">
-          {book.isPending ? "Booking…" : "Book"}
+          {book.isPending ? "Sending…" : needsApproval ? "Request booking" : "Book"}
         </Button>
       </form>
     </Card>
@@ -103,6 +111,13 @@ export default function RoomPage() {
   const cancel = useMutation({
     mutationFn: (reservationId: number) => api(`/reservations/${reservationId}`, { method: "DELETE" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["reservations", id] }),
+  });
+  const approve = useMutation({
+    mutationFn: (reservationId: number) => api(`/reservations/${reservationId}/approve`, { method: "POST" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["reservations", id] });
+      queryClient.invalidateQueries({ queryKey: ["pending-reservations"] });
+    },
   });
 
   if (room.isPending) return <Loading />;
@@ -161,9 +176,9 @@ export default function RoomPage() {
             Bookings
           </h2>
           <p className="mb-4 text-sm text-slate-500">Next 30 days.</p>
-          {cancel.error ? (
+          {cancel.error || approve.error ? (
             <div className="mb-4">
-              <ErrorBanner message={errorMessage(cancel.error)} />
+              <ErrorBanner message={errorMessage(cancel.error ?? approve.error)} />
             </div>
           ) : null}
           {reservations.isPending ? (
@@ -188,8 +203,18 @@ export default function RoomPage() {
                           <Badge tone="blue">Yours</Badge>
                         </span>
                       ) : null}
+                      {item.status === "pending" ? (
+                        <span className="ml-2">
+                          <Badge tone="amber">Pending approval</Badge>
+                        </span>
+                      ) : null}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td className="space-x-2 whitespace-nowrap px-5 py-4 text-right">
+                      {isManager && item.status === "pending" ? (
+                        <Button variant="secondary" disabled={approve.isPending} onClick={() => approve.mutate(item.id)}>
+                          Approve
+                        </Button>
+                      ) : null}
                       {mine || isManager ? (
                         <Button
                           variant="danger"
@@ -208,7 +233,7 @@ export default function RoomPage() {
             </Table>
           )}
         </section>
-        {facility.is_active ? <BookingForm roomId={id} /> : null}
+        {facility.is_active ? <BookingForm roomId={id} needsApproval={bookingNeedsApproval(session.data?.role)} /> : null}
       </div>
     </>
   );

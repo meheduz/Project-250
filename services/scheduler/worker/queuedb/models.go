@@ -115,6 +115,9 @@ type FacilityReservation struct {
 	StartsAt   pgtype.Timestamptz
 	EndsAt     pgtype.Timestamptz
 	Purpose    string
+	Status     string
+	DecidedBy  pgtype.UUID
+	DecidedAt  pgtype.Timestamptz
 }
 
 type FacultyAvailability struct {

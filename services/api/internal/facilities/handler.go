@@ -13,7 +13,14 @@ type Handler struct {
 	// OnCancel, if set, hears of a booking cancelled by someone other than
 	// its owner.
 	OnCancel func(context.Context, Reservation)
+	// OnDecision, if set, hears that a pending booking was approved or
+	// rejected; reason is the manager's note on a rejection.
+	OnDecision func(ctx context.Context, item Reservation, approved bool, reason string)
 }
+
+// needsApproval reports whether bookings made by role wait for a manager.
+// Students' requests do; staff book directly.
+func needsApproval(role string) bool { return role == "student" }
 
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
 
@@ -39,6 +46,75 @@ func (h *Handler) Routes(router *gin.RouterGroup, requireManager gin.HandlerFunc
 	router.GET("/facilities/:id/reservations", h.reservations)
 	router.POST("/facilities/:id/reservations", h.reserve)
 	router.DELETE("/reservations/:id", h.cancel)
+	router.GET("/me/reservations", h.mine)
+	router.GET("/reservations/pending", requireManager, h.pending)
+	router.POST("/reservations/:id/approve", requireManager, h.approve)
+	router.POST("/reservations/:id/reject", requireManager, h.reject)
+}
+
+func (h *Handler) mine(c *gin.Context) {
+	items, err := h.service.Mine(c, c.GetString("user_id"))
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": items})
+}
+
+func (h *Handler) pending(c *gin.Context) {
+	items, err := h.service.Pending(c)
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": items})
+}
+
+func (h *Handler) approve(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		c.JSON(400, gin.H{"error": "invalid id"})
+		return
+	}
+	item, err := h.service.Approve(c, id, c.GetString("user_id"))
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	if h.OnDecision != nil {
+		h.OnDecision(c.Request.Context(), item, true, "")
+	}
+	c.JSON(http.StatusOK, gin.H{"data": item})
+}
+
+func (h *Handler) reject(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		c.JSON(400, gin.H{"error": "invalid id"})
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(400, gin.H{"error": "invalid body"})
+			return
+		}
+	}
+	if len(body.Reason) > 500 {
+		c.JSON(400, gin.H{"error": "reason is too long"})
+		return
+	}
+	item, err := h.service.Reject(c, id)
+	if err != nil {
+		facilityError(c, err)
+		return
+	}
+	if h.OnDecision != nil {
+		h.OnDecision(c.Request.Context(), item, false, body.Reason)
+	}
+	c.Status(http.StatusNoContent)
 }
 func parseID(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -164,7 +240,7 @@ func (h *Handler) reserve(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid body"})
 		return
 	}
-	item, err := h.service.Reserve(c, id, c.GetString("user_id"), body.StartsAt, body.EndsAt, body.Purpose)
+	item, err := h.service.Reserve(c, id, c.GetString("user_id"), body.StartsAt, body.EndsAt, body.Purpose, needsApproval(c.GetString("role")))
 	if err != nil {
 		facilityError(c, err)
 		return
@@ -193,7 +269,7 @@ func facilityError(c *gin.Context, err error) {
 	switch err {
 	case ErrNotFound:
 		status = 404
-	case ErrDuplicate, ErrConflict, ErrExamBooking:
+	case ErrDuplicate, ErrConflict, ErrExamBooking, ErrDecided:
 		status = 409
 	case ErrInvalid, ErrPast:
 		status = 400

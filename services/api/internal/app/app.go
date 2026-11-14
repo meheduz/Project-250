@@ -146,6 +146,18 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 					notifier.Send(ctx, "reservation", "Your booking was cancelled",
 						booking.Purpose+" on "+booking.StartsAt.UTC().Format("2 Jan 2006 15:04 UTC"), booking.ReservedBy)
 				}
+				facilityHandler.OnDecision = func(ctx context.Context, booking facilities.Reservation, approved bool, reason string) {
+					when := booking.StartsAt.UTC().Format("2 Jan 2006 15:04 UTC")
+					if approved {
+						notifier.Send(ctx, "reservation", "Your booking was approved", booking.Purpose+" on "+when, booking.ReservedBy)
+						return
+					}
+					message := booking.Purpose + " on " + when
+					if reason != "" {
+						message += ". Reason: " + reason
+					}
+					notifier.Send(ctx, "reservation", "Your booking request was declined", message, booking.ReservedBy)
+				}
 			}
 			facilityHandler.Routes(authenticated, httpapi.RequireRole(facilities.ManagerRoles...))
 

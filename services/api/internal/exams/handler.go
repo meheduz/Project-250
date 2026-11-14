@@ -135,7 +135,7 @@ func (h *Handler) schedule(ctx context.Context, actor string, in input) (dbgen.C
 			return httpx.Conflict(fmt.Sprintf("%s cannot seat the section's %d students", room.Name, candidate.StudentCount))
 		}
 		booking, err := q.CreateReservation(ctx, dbgen.CreateReservationParams{
-			FacilityID: facilityID, ReservedBy: user, StartsAt: starts, EndsAt: ends, Purpose: "Exam: " + candidate.CourseCode,
+			FacilityID: facilityID, ReservedBy: user, StartsAt: starts, EndsAt: ends, Purpose: "Exam: " + candidate.CourseCode, Status: "approved",
 		})
 		if err != nil {
 			return err

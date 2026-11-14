@@ -11,6 +11,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const approveReservation = `-- name: ApproveReservation :one
+UPDATE facility_reservations
+SET status = 'approved', decided_by = $2, decided_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose, status
+`
+
+type ApproveReservationParams struct {
+	ID        int64       `json:"id"`
+	DecidedBy pgtype.UUID `json:"decided_by"`
+}
+
+type ApproveReservationRow struct {
+	ID         int64              `json:"id"`
+	FacilityID int64              `json:"facility_id"`
+	ReservedBy pgtype.UUID        `json:"reserved_by"`
+	StartsAt   pgtype.Timestamptz `json:"starts_at"`
+	EndsAt     pgtype.Timestamptz `json:"ends_at"`
+	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
+}
+
+func (q *Queries) ApproveReservation(ctx context.Context, arg ApproveReservationParams) (ApproveReservationRow, error) {
+	row := q.db.QueryRow(ctx, approveReservation, arg.ID, arg.DecidedBy)
+	var i ApproveReservationRow
+	err := row.Scan(
+		&i.ID,
+		&i.FacilityID,
+		&i.ReservedBy,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.Purpose,
+		&i.Status,
+	)
+	return i, err
+}
+
 const createFacility = `-- name: CreateFacility :one
 INSERT INTO facilities (name, code, capacity, is_laboratory)
 VALUES ($1, $2, $3, $4)
@@ -53,9 +90,9 @@ func (q *Queries) CreateFacility(ctx context.Context, arg CreateFacilityParams) 
 }
 
 const createReservation = `-- name: CreateReservation :one
-INSERT INTO facility_reservations (facility_id, reserved_by, starts_at, ends_at, purpose)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose
+INSERT INTO facility_reservations (facility_id, reserved_by, starts_at, ends_at, purpose, status)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, facility_id, reserved_by, starts_at, ends_at, purpose, status
 `
 
 type CreateReservationParams struct {
@@ -64,17 +101,29 @@ type CreateReservationParams struct {
 	StartsAt   pgtype.Timestamptz `json:"starts_at"`
 	EndsAt     pgtype.Timestamptz `json:"ends_at"`
 	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
 }
 
-func (q *Queries) CreateReservation(ctx context.Context, arg CreateReservationParams) (FacilityReservation, error) {
+type CreateReservationRow struct {
+	ID         int64              `json:"id"`
+	FacilityID int64              `json:"facility_id"`
+	ReservedBy pgtype.UUID        `json:"reserved_by"`
+	StartsAt   pgtype.Timestamptz `json:"starts_at"`
+	EndsAt     pgtype.Timestamptz `json:"ends_at"`
+	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
+}
+
+func (q *Queries) CreateReservation(ctx context.Context, arg CreateReservationParams) (CreateReservationRow, error) {
 	row := q.db.QueryRow(ctx, createReservation,
 		arg.FacilityID,
 		arg.ReservedBy,
 		arg.StartsAt,
 		arg.EndsAt,
 		arg.Purpose,
+		arg.Status,
 	)
-	var i FacilityReservation
+	var i CreateReservationRow
 	err := row.Scan(
 		&i.ID,
 		&i.FacilityID,
@@ -82,6 +131,7 @@ func (q *Queries) CreateReservation(ctx context.Context, arg CreateReservationPa
 		&i.StartsAt,
 		&i.EndsAt,
 		&i.Purpose,
+		&i.Status,
 	)
 	return i, err
 }
@@ -126,12 +176,22 @@ func (q *Queries) GetFacility(ctx context.Context, id int64) (GetFacilityRow, er
 }
 
 const getReservation = `-- name: GetReservation :one
-SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose FROM facility_reservations WHERE id = $1
+SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose, status FROM facility_reservations WHERE id = $1
 `
 
-func (q *Queries) GetReservation(ctx context.Context, id int64) (FacilityReservation, error) {
+type GetReservationRow struct {
+	ID         int64              `json:"id"`
+	FacilityID int64              `json:"facility_id"`
+	ReservedBy pgtype.UUID        `json:"reserved_by"`
+	StartsAt   pgtype.Timestamptz `json:"starts_at"`
+	EndsAt     pgtype.Timestamptz `json:"ends_at"`
+	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
+}
+
+func (q *Queries) GetReservation(ctx context.Context, id int64) (GetReservationRow, error) {
 	row := q.db.QueryRow(ctx, getReservation, id)
-	var i FacilityReservation
+	var i GetReservationRow
 	err := row.Scan(
 		&i.ID,
 		&i.FacilityID,
@@ -139,6 +199,7 @@ func (q *Queries) GetReservation(ctx context.Context, id int64) (FacilityReserva
 		&i.StartsAt,
 		&i.EndsAt,
 		&i.Purpose,
+		&i.Status,
 	)
 	return i, err
 }
@@ -183,8 +244,65 @@ func (q *Queries) ListFacilities(ctx context.Context) ([]ListFacilitiesRow, erro
 	return items, nil
 }
 
+const listPendingReservations = `-- name: ListPendingReservations :many
+SELECT r.id, r.facility_id, r.reserved_by, r.starts_at, r.ends_at, r.purpose, r.status,
+       f.name AS facility_name, f.code AS facility_code, u.full_name AS requester_name
+FROM facility_reservations r
+JOIN facilities f ON f.id = r.facility_id
+JOIN users u ON u.id = r.reserved_by
+WHERE r.status = 'pending' AND r.ends_at > now()
+ORDER BY r.starts_at
+LIMIT 200
+`
+
+type ListPendingReservationsRow struct {
+	ID            int64              `json:"id"`
+	FacilityID    int64              `json:"facility_id"`
+	ReservedBy    pgtype.UUID        `json:"reserved_by"`
+	StartsAt      pgtype.Timestamptz `json:"starts_at"`
+	EndsAt        pgtype.Timestamptz `json:"ends_at"`
+	Purpose       string             `json:"purpose"`
+	Status        string             `json:"status"`
+	FacilityName  string             `json:"facility_name"`
+	FacilityCode  string             `json:"facility_code"`
+	RequesterName string             `json:"requester_name"`
+}
+
+// Requests that have not started yet, soonest first, with what a reviewer
+// needs to decide: the room and who asked.
+func (q *Queries) ListPendingReservations(ctx context.Context) ([]ListPendingReservationsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingReservations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingReservationsRow{}
+	for rows.Next() {
+		var i ListPendingReservationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FacilityID,
+			&i.ReservedBy,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Purpose,
+			&i.Status,
+			&i.FacilityName,
+			&i.FacilityCode,
+			&i.RequesterName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReservations = `-- name: ListReservations :many
-SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose
+SELECT id, facility_id, reserved_by, starts_at, ends_at, purpose, status
 FROM facility_reservations
 WHERE facility_id = $1 AND starts_at < $2 AND $3 < ends_at
 ORDER BY starts_at
@@ -196,15 +314,25 @@ type ListReservationsParams struct {
 	Since      pgtype.Timestamptz `json:"since"`
 }
 
-func (q *Queries) ListReservations(ctx context.Context, arg ListReservationsParams) ([]FacilityReservation, error) {
+type ListReservationsRow struct {
+	ID         int64              `json:"id"`
+	FacilityID int64              `json:"facility_id"`
+	ReservedBy pgtype.UUID        `json:"reserved_by"`
+	StartsAt   pgtype.Timestamptz `json:"starts_at"`
+	EndsAt     pgtype.Timestamptz `json:"ends_at"`
+	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
+}
+
+func (q *Queries) ListReservations(ctx context.Context, arg ListReservationsParams) ([]ListReservationsRow, error) {
 	rows, err := q.db.Query(ctx, listReservations, arg.FacilityID, arg.Until, arg.Since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []FacilityReservation{}
+	items := []ListReservationsRow{}
 	for rows.Next() {
-		var i FacilityReservation
+		var i ListReservationsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.FacilityID,
@@ -212,6 +340,61 @@ func (q *Queries) ListReservations(ctx context.Context, arg ListReservationsPara
 			&i.StartsAt,
 			&i.EndsAt,
 			&i.Purpose,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserReservations = `-- name: ListUserReservations :many
+SELECT r.id, r.facility_id, r.reserved_by, r.starts_at, r.ends_at, r.purpose, r.status,
+       f.name AS facility_name, f.code AS facility_code, ''::text AS requester_name
+FROM facility_reservations r
+JOIN facilities f ON f.id = r.facility_id
+WHERE r.reserved_by = $1 AND r.ends_at > now()
+ORDER BY r.starts_at
+LIMIT 200
+`
+
+type ListUserReservationsRow struct {
+	ID            int64              `json:"id"`
+	FacilityID    int64              `json:"facility_id"`
+	ReservedBy    pgtype.UUID        `json:"reserved_by"`
+	StartsAt      pgtype.Timestamptz `json:"starts_at"`
+	EndsAt        pgtype.Timestamptz `json:"ends_at"`
+	Purpose       string             `json:"purpose"`
+	Status        string             `json:"status"`
+	FacilityName  string             `json:"facility_name"`
+	FacilityCode  string             `json:"facility_code"`
+	RequesterName string             `json:"requester_name"`
+}
+
+func (q *Queries) ListUserReservations(ctx context.Context, reservedBy pgtype.UUID) ([]ListUserReservationsRow, error) {
+	rows, err := q.db.Query(ctx, listUserReservations, reservedBy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserReservationsRow{}
+	for rows.Next() {
+		var i ListUserReservationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FacilityID,
+			&i.ReservedBy,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Purpose,
+			&i.Status,
+			&i.FacilityName,
+			&i.FacilityCode,
+			&i.RequesterName,
 		); err != nil {
 			return nil, err
 		}

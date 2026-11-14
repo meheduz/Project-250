@@ -55,7 +55,7 @@ ORDER BY e.starts_at;
 SELECT r.id, r.starts_at, r.ends_at, r.purpose, f.name AS facility_name
 FROM facility_reservations r
 JOIN facilities f ON f.id = r.facility_id
-WHERE r.reserved_by = $1 AND r.ends_at >= now() - interval '30 days'
+WHERE r.reserved_by = $1 AND r.status = 'approved' AND r.ends_at >= now() - interval '30 days'
 ORDER BY r.starts_at;
 
 -- name: CalendarAcademicEvents :many
