@@ -90,7 +90,7 @@ jobs:
       - name: Run tests (including PostgreSQL)
         run: go test ./...
       - name: Build worker
-        run: go build ./cmd/worker
+        run: go build -o /dev/null ./cmd/worker
       - name: Check for known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Static analysis
