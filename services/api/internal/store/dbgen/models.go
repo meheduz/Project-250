@@ -136,6 +136,17 @@ type LoginFailure struct {
 	LockedUntil pgtype.Timestamptz `json:"locked_until"`
 }
 
+type MaintenanceHistory struct {
+	ID         int64              `json:"id"`
+	RequestID  int64              `json:"request_id"`
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	FromStatus string             `json:"from_status"`
+	ToStatus   string             `json:"to_status"`
+	AssigneeID pgtype.UUID        `json:"assignee_id"`
+	Resolution string             `json:"resolution"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type MaintenanceRequest struct {
 	ID          int64              `json:"id"`
 	FacilityID  int64              `json:"facility_id"`

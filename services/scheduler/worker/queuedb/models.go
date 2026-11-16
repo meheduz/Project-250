@@ -136,6 +136,17 @@ type LoginFailure struct {
 	LockedUntil pgtype.Timestamptz
 }
 
+type MaintenanceHistory struct {
+	ID         int64
+	RequestID  int64
+	ActorID    pgtype.UUID
+	FromStatus string
+	ToStatus   string
+	AssigneeID pgtype.UUID
+	Resolution string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type MaintenanceRequest struct {
 	ID          int64
 	FacilityID  int64
