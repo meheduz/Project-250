@@ -1,5 +1,5 @@
 vi.mock("server-only", () => ({}));
-import { clientIP, readBody, sameOrigin, upstreamHeaders, MAX_BODY_BYTES } from "./server";
+import { clientIP, downloadHeaders, readBody, sameOrigin, upstreamHeaders, MAX_BODY_BYTES } from "./server";
 
 const request = (headers: Record<string, string>, body?: string) =>
   new Request("http://0.0.0.0:3000/api/v1/facilities", { method: "POST", headers, body });
@@ -50,5 +50,20 @@ describe("request helpers", () => {
     expect(await readBody(request({}, "{}"))).toBe("{}");
     expect(await readBody(request({}, "x".repeat(MAX_BODY_BYTES + 1)))).toBeNull();
     expect(await readBody(request({ "content-length": String(MAX_BODY_BYTES + 1) }, "{}"))).toBeNull();
+  });
+});
+
+describe("downloadHeaders", () => {
+  it("passes CSV and PDF files on with a safe attachment name", () => {
+    expect(downloadHeaders(true, "application/pdf", 'attachment; filename="routine-CSE_A.pdf"')).toEqual({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": 'attachment; filename="routine-CSE_A.pdf"',
+    });
+    expect(downloadHeaders(true, "text/csv; charset=utf-8", null)).toEqual({ "Content-Type": "text/csv; charset=utf-8" });
+  });
+  it("answers JSON for everything else, errors and odd names", () => {
+    expect(downloadHeaders(true, "text/html", 'attachment; filename="x.html"')).toEqual({ "Content-Type": "application/json" });
+    expect(downloadHeaders(false, "application/pdf", null)).toEqual({ "Content-Type": "application/json" });
+    expect(downloadHeaders(true, "application/pdf", 'inline; filename="../x.pdf"')).toEqual({ "Content-Type": "application/pdf" });
   });
 });

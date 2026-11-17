@@ -95,3 +95,15 @@ export async function readError(response: Response): Promise<string> {
     return response.statusText;
   }
 }
+
+// downloadHeaders picks the headers the API proxy sends back. JSON is the
+// default; CSV (exports, import templates) and PDF (routines) from a
+// successful response are passed on as files, with their Content-Disposition
+// only when it is a plain attachment name.
+export function downloadHeaders(ok: boolean, contentType: string | null, disposition: string | null): Record<string, string> {
+  const type = (contentType ?? "").split(";")[0].trim();
+  const file = ok && (type === "text/csv" || type === "application/pdf");
+  const headers: Record<string, string> = { "Content-Type": !file ? "application/json" : type === "text/csv" ? "text/csv; charset=utf-8" : "application/pdf" };
+  if (file && disposition && /^attachment; filename="[\w.-]+"$/.test(disposition)) headers["Content-Disposition"] = disposition;
+  return headers;
+}

@@ -8,6 +8,7 @@ const pages = [
   "/dashboard",
   "/notifications",
   "/schedule",
+  "/routine",
   "/exams",
   "/timetables",
   "/timetables/jobs",
