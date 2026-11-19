@@ -52,14 +52,14 @@ func TestReservationConflicts(t *testing.T) {
 	room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 20})
 	start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 	end := start.Add(time.Hour)
-	reservation, err := service.Reserve(ctx, room.ID, "user-1", start, end, "lecture")
+	reservation, err := service.Reserve(ctx, room.ID, "user-1", start, end, "lecture", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reservation.ID == 0 {
 		t.Fatal("reservation has no identity")
 	}
-	if _, err := service.Reserve(ctx, room.ID, "user-2", start.Add(30*time.Minute), end.Add(time.Hour), "meeting"); err != ErrConflict {
+	if _, err := service.Reserve(ctx, room.ID, "user-2", start.Add(30*time.Minute), end.Add(time.Hour), "meeting", false); err != ErrConflict {
 		t.Fatalf("expected conflict, got %v", err)
 	}
 	if ok, err := service.Available(ctx, room.ID, end, end.Add(time.Hour)); err != nil || !ok {
@@ -77,7 +77,7 @@ func TestReservationValidation(t *testing.T) {
 		start, end    time.Time
 	}{{"", "lecture", now, now.Add(time.Hour)}, {"user", "", now, now.Add(time.Hour)}, {"user", "lecture", now, now}, {"user", "lecture", now.Add(time.Hour), now}}
 	for _, item := range cases {
-		if _, err := service.Reserve(ctx, room.ID, item.user, item.start, item.end, item.purpose); err != ErrInvalid {
+		if _, err := service.Reserve(ctx, room.ID, item.user, item.start, item.end, item.purpose, false); err != ErrInvalid {
 			t.Fatalf("expected invalid, got %v", err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestReservationQueriesAndCancel(t *testing.T) {
 	ctx := context.Background()
 	room, _ := service.Create(ctx, Input{Name: "Room", Code: "R-1", Capacity: 20})
 	start := time.Now().UTC()
-	reservation, err := service.Reserve(ctx, room.ID, "user", start, start.Add(time.Hour), "class")
+	reservation, err := service.Reserve(ctx, room.ID, "user", start, start.Add(time.Hour), "class", false)
 	if err != nil {
 		t.Fatal(err)
 	}

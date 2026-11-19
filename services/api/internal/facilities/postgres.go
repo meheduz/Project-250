@@ -53,14 +53,32 @@ func mapError(err error) error {
 	return err
 }
 
+func uuidText(value pgtype.UUID) string {
+	raw, _ := value.Value()
+	text, _ := raw.(string)
+	return text
+}
+
 func facility(id int64, name, code string, capacity int32, laboratory, active bool) Facility {
 	return Facility{ID: id, Name: name, Code: code, Capacity: int(capacity), Laboratory: laboratory, Active: active}
 }
 
-func reservationFrom(row dbgen.FacilityReservation) Reservation {
-	value, _ := row.ReservedBy.Value()
-	user, _ := value.(string)
-	return Reservation{ID: row.ID, FacilityID: row.FacilityID, ReservedBy: user, StartsAt: row.StartsAt.Time.UTC(), EndsAt: row.EndsAt.Time.UTC(), Purpose: row.Purpose}
+// reservationRow is the column set every reservation query returns.
+type reservationRow struct {
+	ID         int64
+	FacilityID int64
+	ReservedBy pgtype.UUID
+	StartsAt   pgtype.Timestamptz
+	EndsAt     pgtype.Timestamptz
+	Purpose    string
+	Status     string
+}
+
+func reservationFrom(row reservationRow) Reservation {
+	return Reservation{
+		ID: row.ID, FacilityID: row.FacilityID, ReservedBy: uuidText(row.ReservedBy),
+		StartsAt: row.StartsAt.Time.UTC(), EndsAt: row.EndsAt.Time.UTC(), Purpose: row.Purpose, Status: row.Status,
+	}
 }
 
 func timestamp(value time.Time) pgtype.Timestamptz {
@@ -113,7 +131,7 @@ func (p *PostgresStore) CreateReservation(ctx context.Context, item Reservation)
 	}
 	// Lock the facility row so bookings of one facility are made one at a
 	// time; concurrent inserts checked only by the constraint can deadlock.
-	var row dbgen.FacilityReservation
+	var row dbgen.CreateReservationRow
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		q := p.q.WithTx(tx)
 		if _, err := q.LockFacility(ctx, item.FacilityID); err != nil {
@@ -122,14 +140,14 @@ func (p *PostgresStore) CreateReservation(ctx context.Context, item Reservation)
 		var err error
 		row, err = q.CreateReservation(ctx, dbgen.CreateReservationParams{
 			FacilityID: item.FacilityID, ReservedBy: user,
-			StartsAt: timestamp(item.StartsAt), EndsAt: timestamp(item.EndsAt), Purpose: item.Purpose,
+			StartsAt: timestamp(item.StartsAt), EndsAt: timestamp(item.EndsAt), Purpose: item.Purpose, Status: item.Status,
 		})
 		return err
 	})
 	if err != nil {
 		return Reservation{}, mapError(err)
 	}
-	return reservationFrom(row), nil
+	return reservationFrom(reservationRow(row)), nil
 }
 
 func (p *PostgresStore) GetReservation(ctx context.Context, id int64) (Reservation, error) {
@@ -137,7 +155,7 @@ func (p *PostgresStore) GetReservation(ctx context.Context, id int64) (Reservati
 	if err != nil {
 		return Reservation{}, mapError(err)
 	}
-	return reservationFrom(row), nil
+	return reservationFrom(reservationRow(row)), nil
 }
 
 func (p *PostgresStore) DeleteReservation(ctx context.Context, id int64) error {
@@ -158,7 +176,70 @@ func (p *PostgresStore) ListReservations(ctx context.Context, facilityID int64, 
 	}
 	result := make([]Reservation, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, reservationFrom(row))
+		result = append(result, reservationFrom(reservationRow(row)))
 	}
 	return result, nil
+}
+
+func (p *PostgresStore) ApproveReservation(ctx context.Context, id int64, approver string) (Reservation, error) {
+	var by pgtype.UUID
+	if err := by.Scan(approver); err != nil || !by.Valid {
+		return Reservation{}, ErrInvalid
+	}
+	row, err := p.q.ApproveReservation(ctx, dbgen.ApproveReservationParams{ID: id, DecidedBy: by})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either no such booking or one already approved.
+		if _, getErr := p.GetReservation(ctx, id); getErr != nil {
+			return Reservation{}, getErr
+		}
+		return Reservation{}, ErrDecided
+	}
+	if err != nil {
+		return Reservation{}, mapError(err)
+	}
+	return reservationFrom(reservationRow(row)), nil
+}
+
+// requestRow is what the booking-request lists return.
+type requestRow struct {
+	reservationRow
+	FacilityName, FacilityCode, RequesterName string
+}
+
+func requests(rows []requestRow) []Reservation {
+	result := make([]Reservation, 0, len(rows))
+	for _, row := range rows {
+		item := reservationFrom(row.reservationRow)
+		item.FacilityName, item.FacilityCode, item.RequesterName = row.FacilityName, row.FacilityCode, row.RequesterName
+		result = append(result, item)
+	}
+	return result
+}
+
+func (p *PostgresStore) ListPending(ctx context.Context) ([]Reservation, error) {
+	rows, err := p.q.ListPendingReservations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	converted := make([]requestRow, 0, len(rows))
+	for _, row := range rows {
+		converted = append(converted, requestRow{reservationRow{row.ID, row.FacilityID, row.ReservedBy, row.StartsAt, row.EndsAt, row.Purpose, row.Status}, row.FacilityName, row.FacilityCode, row.RequesterName})
+	}
+	return requests(converted), nil
+}
+
+func (p *PostgresStore) ListUserReservations(ctx context.Context, user string) ([]Reservation, error) {
+	var id pgtype.UUID
+	if err := id.Scan(user); err != nil || !id.Valid {
+		return nil, ErrInvalid
+	}
+	rows, err := p.q.ListUserReservations(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	converted := make([]requestRow, 0, len(rows))
+	for _, row := range rows {
+		converted = append(converted, requestRow{reservationRow{row.ID, row.FacilityID, row.ReservedBy, row.StartsAt, row.EndsAt, row.Purpose, row.Status}, row.FacilityName, row.FacilityCode, row.RequesterName})
+	}
+	return requests(converted), nil
 }

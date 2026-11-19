@@ -115,6 +115,9 @@ type FacilityReservation struct {
 	StartsAt   pgtype.Timestamptz `json:"starts_at"`
 	EndsAt     pgtype.Timestamptz `json:"ends_at"`
 	Purpose    string             `json:"purpose"`
+	Status     string             `json:"status"`
+	DecidedBy  pgtype.UUID        `json:"decided_by"`
+	DecidedAt  pgtype.Timestamptz `json:"decided_at"`
 }
 
 type FacultyAvailability struct {

@@ -8,7 +8,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { api, errorMessage } from "../../../lib/api";
 import { useSession } from "../../../lib/session";
-import { facilityManagerRoles, hasRole, type Data, type Facility } from "../../../lib/types";
+import { facilityManagerRoles, hasRole, type Data, type Facility, type Reservation } from "../../../lib/types";
 import { Badge, Button, Card, ErrorBanner, Field, Input, Loading, PageHeader, Table } from "../../ui";
 import { EmptyState } from "../dashboard/components";
 
@@ -70,6 +70,112 @@ function CreateRoomForm({ onDone }: { onDone: () => void }) {
   );
 }
 
+const when = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const until = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
+function period(item: Reservation) {
+  return `${when.format(new Date(item.starts_at))}–${until.format(new Date(item.ends_at))}`;
+}
+
+// BookingRequests lets a facility manager or administrator decide students'
+// pending bookings.
+function BookingRequests() {
+  const queryClient = useQueryClient();
+  const requests = useQuery({
+    queryKey: ["pending-reservations"],
+    queryFn: () => api<Data<Reservation[]>>("/reservations/pending").then((b) => b.data ?? []),
+  });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["pending-reservations"] });
+    queryClient.invalidateQueries({ queryKey: ["reservations"] });
+  };
+  const approve = useMutation({
+    mutationFn: (id: number) => api(`/reservations/${id}/approve`, { method: "POST" }),
+    onSuccess: refresh,
+  });
+  const reject = useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) => api(`/reservations/${id}/reject`, { method: "POST", body: { reason } }),
+    onSuccess: refresh,
+  });
+  if (requests.isPending || (!requests.error && requests.data.length === 0)) return null;
+
+  return (
+    <section aria-labelledby="requests-heading" className="mb-8">
+      <h2 id="requests-heading" className="mb-1 text-lg font-semibold text-slate-900">
+        Booking requests
+      </h2>
+      <p className="mb-4 text-sm text-slate-500">Students&apos; bookings waiting for a decision. The requester is notified either way.</p>
+      {requests.error || approve.error || reject.error ? (
+        <div className="mb-4">
+          <ErrorBanner message={errorMessage(requests.error ?? approve.error ?? reject.error)} />
+        </div>
+      ) : null}
+      {requests.data && requests.data.length > 0 ? (
+        <Table head={["When", "Room", "Requested by", "Purpose", ""]}>
+          {requests.data.map((item) => (
+            <tr key={item.id}>
+              <td className="whitespace-nowrap px-5 py-4 tabular-nums text-slate-700">{period(item)}</td>
+              <td className="px-5 py-4">
+                <Link href={`/rooms/${item.facility_id}`} className="font-medium text-indigo-700 hover:underline">
+                  {item.facility_name}
+                </Link>
+                <p className="font-mono text-xs text-slate-500">{item.facility_code}</p>
+              </td>
+              <td className="px-5 py-4 text-slate-600">{item.requester_name || "—"}</td>
+              <td className="px-5 py-4 text-slate-600">{item.purpose}</td>
+              <td className="space-x-2 whitespace-nowrap px-5 py-4 text-right">
+                <Button disabled={approve.isPending || reject.isPending} onClick={() => approve.mutate(item.id)}>
+                  Approve
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={approve.isPending || reject.isPending}
+                  onClick={() => {
+                    const reason = window.prompt("Reject this request? Optionally say why; the student will see it.");
+                    if (reason !== null) reject.mutate({ id: item.id, reason: reason.trim().slice(0, 500) });
+                  }}
+                >
+                  Reject
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      ) : null}
+    </section>
+  );
+}
+
+// MyBookings lists the signed-in user's upcoming bookings and requests.
+function MyBookings() {
+  const mine = useQuery({
+    queryKey: ["my-reservations"],
+    queryFn: () => api<Data<Reservation[]>>("/me/reservations").then((b) => b.data ?? []),
+  });
+  if (!mine.data || mine.data.length === 0) return null;
+  return (
+    <section aria-labelledby="mine-heading" className="mb-8">
+      <h2 id="mine-heading" className="mb-4 text-lg font-semibold text-slate-900">
+        Your bookings
+      </h2>
+      <Table head={["When", "Room", "Purpose", "Status"]}>
+        {mine.data.map((item) => (
+          <tr key={item.id}>
+            <td className="whitespace-nowrap px-5 py-4 tabular-nums text-slate-700">{period(item)}</td>
+            <td className="px-5 py-4">
+              <Link href={`/rooms/${item.facility_id}`} className="font-medium text-indigo-700 hover:underline">
+                {item.facility_name}
+              </Link>
+            </td>
+            <td className="px-5 py-4 text-slate-600">{item.purpose}</td>
+            <td className="px-5 py-4">{item.status === "pending" ? <Badge tone="amber">Pending approval</Badge> : <Badge tone="green">Approved</Badge>}</td>
+          </tr>
+        ))}
+      </Table>
+    </section>
+  );
+}
+
 export default function RoomsPage() {
   const session = useSession();
   const canManage = hasRole(session.data?.role, facilityManagerRoles);
@@ -85,6 +191,8 @@ export default function RoomsPage() {
         action={canManage && !creating ? <Button onClick={() => setCreating(true)}>New room</Button> : null}
       />
       {creating ? <CreateRoomForm onDone={() => setCreating(false)} /> : null}
+      {canManage ? <BookingRequests /> : null}
+      <MyBookings />
       {rooms.isPending ? (
         <Loading />
       ) : rooms.error ? (

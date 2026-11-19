@@ -20,6 +20,11 @@ type Store interface {
 	GetReservation(ctx context.Context, id int64) (Reservation, error)
 	DeleteReservation(ctx context.Context, id int64) error
 	ListReservations(ctx context.Context, facilityID int64, from, to time.Time) ([]Reservation, error)
+	// ApproveReservation returns ErrNotFound for an unknown booking and
+	// ErrDecided for one that is not pending.
+	ApproveReservation(ctx context.Context, id int64, approver string) (Reservation, error)
+	ListPending(ctx context.Context) ([]Reservation, error)
+	ListUserReservations(ctx context.Context, user string) ([]Reservation, error)
 }
 
 // MemoryStore keeps data in memory; it is lost on restart.
@@ -101,6 +106,9 @@ func (m *MemoryStore) CreateReservation(_ context.Context, item Reservation) (Re
 	}
 	m.next++
 	item.ID = m.next
+	if item.Status == "" {
+		item.Status = StatusApproved
+	}
 	m.reservations[item.ID] = item
 	return item, nil
 }
@@ -136,4 +144,45 @@ func (m *MemoryStore) ListReservations(_ context.Context, facilityID int64, from
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].StartsAt.Before(result[j].StartsAt) })
 	return result, nil
+}
+
+func (m *MemoryStore) ApproveReservation(_ context.Context, id int64, _ string) (Reservation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	item, ok := m.reservations[id]
+	if !ok {
+		return Reservation{}, ErrNotFound
+	}
+	if item.Status != StatusPending {
+		return Reservation{}, ErrDecided
+	}
+	item.Status = StatusApproved
+	m.reservations[id] = item
+	return item, nil
+}
+
+// upcoming returns the bookings that match keep and have not ended, soonest
+// first, with their room's name and code.
+func (m *MemoryStore) upcoming(keep func(Reservation) bool) []Reservation {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	now := time.Now()
+	result := []Reservation{}
+	for _, item := range m.reservations {
+		if keep(item) && item.EndsAt.After(now) {
+			facility := m.facilities[item.FacilityID]
+			item.FacilityName, item.FacilityCode = facility.Name, facility.Code
+			result = append(result, item)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].StartsAt.Before(result[j].StartsAt) })
+	return result
+}
+
+func (m *MemoryStore) ListPending(context.Context) ([]Reservation, error) {
+	return m.upcoming(func(item Reservation) bool { return item.Status == StatusPending }), nil
+}
+
+func (m *MemoryStore) ListUserReservations(_ context.Context, user string) ([]Reservation, error) {
+	return m.upcoming(func(item Reservation) bool { return item.ReservedBy == user }), nil
 }

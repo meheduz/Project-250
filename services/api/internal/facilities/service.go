@@ -14,6 +14,14 @@ var ErrConflict = errors.New("facility reservation conflicts with an existing re
 var ErrForbidden = errors.New("not allowed to change this reservation")
 var ErrExamBooking = errors.New("this booking belongs to an exam; cancel the exam instead")
 var ErrPast = errors.New("a booking cannot start in the past")
+var ErrDecided = errors.New("this booking is not waiting for a decision")
+
+// Booking states. A pending booking holds its time like an approved one but
+// waits for a facility manager or administrator.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+)
 
 // pastGrace lets a booking that starts "now" survive clock differences and the
 // time taken to send it.
@@ -34,6 +42,11 @@ type Reservation struct {
 	StartsAt   time.Time `json:"starts_at"`
 	EndsAt     time.Time `json:"ends_at"`
 	Purpose    string    `json:"purpose"`
+	Status     string    `json:"status"`
+	// Set only in booking-request lists.
+	FacilityName  string `json:"facility_name,omitempty"`
+	FacilityCode  string `json:"facility_code,omitempty"`
+	RequesterName string `json:"requester_name,omitempty"`
 }
 type Input struct {
 	Name       string `json:"name"`
@@ -95,7 +108,9 @@ func (s *Service) Deactivate(ctx context.Context, id int64) (Facility, error) {
 	return s.store.UpdateFacility(ctx, item)
 }
 
-func (s *Service) Reserve(ctx context.Context, facilityID int64, user string, start, end time.Time, purpose string) (Reservation, error) {
+// Reserve books a facility. With needsApproval the booking is pending until
+// Approve; otherwise it is approved at once.
+func (s *Service) Reserve(ctx context.Context, facilityID int64, user string, start, end time.Time, purpose string, needsApproval bool) (Reservation, error) {
 	facility, err := s.store.GetFacility(ctx, facilityID)
 	if err != nil {
 		return Reservation{}, err
@@ -106,7 +121,39 @@ func (s *Service) Reserve(ctx context.Context, facilityID int64, user string, st
 	if start.Before(time.Now().Add(-pastGrace)) {
 		return Reservation{}, ErrPast
 	}
-	return s.store.CreateReservation(ctx, Reservation{FacilityID: facilityID, ReservedBy: user, StartsAt: start, EndsAt: end, Purpose: normalized(purpose)})
+	status := StatusApproved
+	if needsApproval {
+		status = StatusPending
+	}
+	return s.store.CreateReservation(ctx, Reservation{FacilityID: facilityID, ReservedBy: user, StartsAt: start, EndsAt: end, Purpose: normalized(purpose), Status: status})
+}
+
+// Approve confirms a pending booking.
+func (s *Service) Approve(ctx context.Context, id int64, approver string) (Reservation, error) {
+	return s.store.ApproveReservation(ctx, id, approver)
+}
+
+// Reject deletes a pending booking, freeing its time, and returns it so the
+// requester can be told.
+func (s *Service) Reject(ctx context.Context, id int64) (Reservation, error) {
+	item, err := s.store.GetReservation(ctx, id)
+	if err != nil {
+		return Reservation{}, err
+	}
+	if item.Status != StatusPending {
+		return Reservation{}, ErrDecided
+	}
+	return item, s.store.DeleteReservation(ctx, id)
+}
+
+// Pending lists booking requests that have not ended, soonest first.
+func (s *Service) Pending(ctx context.Context) ([]Reservation, error) {
+	return s.store.ListPending(ctx)
+}
+
+// Mine lists a user's bookings that have not ended, soonest first.
+func (s *Service) Mine(ctx context.Context, user string) ([]Reservation, error) {
+	return s.store.ListUserReservations(ctx, user)
 }
 
 func (s *Service) CancelReservation(ctx context.Context, id int64) error {
