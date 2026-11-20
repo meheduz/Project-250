@@ -116,7 +116,7 @@ function RoutineView() {
           </div>
         ) : null}
       </div>
-      {terms.isPending || mine.isPending ? (
+      {terms.isPending || (term > 0 && mine.isPending) ? (
         <Loading />
       ) : terms.error || mine.error ? (
         <ErrorBanner message={errorMessage(terms.error ?? mine.error)} />
