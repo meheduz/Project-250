@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE, UPSTREAM_TIMEOUT_MS, apiURL, readBody, sameOrigin, upstreamHeaders } from "../../../../lib/server";
+import { SESSION_COOKIE, UPSTREAM_TIMEOUT_MS, apiURL, downloadHeaders, readBody, sameOrigin, upstreamHeaders } from "../../../../lib/server";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -47,12 +47,9 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
   if (response.status === 401) store.delete(SESSION_COOKIE);
   if (response.status === 204) return new NextResponse(null, { status: 204, headers: noStore });
   // Buffered rather than streamed through: API responses are small, and the
-  // browser always gets a complete, separately framed body. Only JSON and CSV
-  // (exports and import templates) are passed on, never other types.
-  const csv = response.ok && (response.headers.get("content-type") ?? "").startsWith("text/csv");
-  const headers: Record<string, string> = { "Content-Type": csv ? "text/csv; charset=utf-8" : "application/json", ...noStore };
-  const disposition = response.headers.get("content-disposition");
-  if (csv && disposition && /^attachment; filename="[\w.-]+"$/.test(disposition)) headers["Content-Disposition"] = disposition;
+  // browser always gets a complete, separately framed body. Only JSON, CSV
+  // (exports and import templates) and PDF (routines) are passed on.
+  const headers = { ...downloadHeaders(response.ok, response.headers.get("content-type"), response.headers.get("content-disposition")), ...noStore };
   return new NextResponse(await response.arrayBuffer(), { status: response.status, headers });
 }
 

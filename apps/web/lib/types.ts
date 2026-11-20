@@ -20,6 +20,9 @@ export const facilityManagerRoles: Role[] = ["super_admin", "department_admin", 
 export const reportRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
 // Roles that can run at least one kind of CSV import; the API decides which.
 export const importRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
+// routineStaffRoles may open any section's weekly routine; students and
+// teachers see only their own sections'.
+export const routineStaffRoles: Role[] = ["super_admin", "department_admin", "hod"];
 export const teachingRoles: Role[] = ["super_admin", "department_admin", "hod", "faculty"];
 
 export function hasRole(role: string | undefined, allowed: Role[]): boolean {
@@ -209,3 +212,24 @@ export type CalendarFeed = { active: boolean; created_at?: string; last_used_at?
 export type ImportColumn = { name: string; required: boolean; hint: string };
 export type ImportKind = { name: string; label: string; description: string; columns: ImportColumn[] };
 export type ImportResult = { kind: string; dry_run: boolean; saved: boolean; rows: number; created: number; updated: number; errors: { line: number; message: string }[] };
+
+export type RoutineEntry = {
+  offering_id: number;
+  weekday: number;
+  start: number;
+  end: number;
+  course_code: string;
+  course_title: string;
+  teacher: string;
+  room_code: string;
+  room_name: string;
+};
+export type Routine = {
+  section: { id: number; label: string; program_name: string; department_name: string; semester: number };
+  term: { id: number; name: string };
+  published_at: string;
+  periods: { start: number; end: number }[];
+  days: { weekday: number; name: string; cells: RoutineEntry[][] }[];
+  entries: RoutineEntry[];
+};
+export type RoutineChoice = { section_id: number; label: string };

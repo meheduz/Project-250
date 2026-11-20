@@ -25,8 +25,10 @@ import (
 	"campusflow/services/api/internal/inventory"
 	"campusflow/services/api/internal/maintenance"
 	"campusflow/services/api/internal/notifications"
+	"campusflow/services/api/internal/routine"
 	"campusflow/services/api/internal/schedules"
 	"campusflow/services/api/internal/sso"
+	"campusflow/services/api/internal/store/dbgen"
 	"campusflow/services/api/internal/users"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -174,6 +176,7 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			handler.PublicRoutes(authenticated)
 
 			academic.NewHandler(pool).Routes(authenticated, admin, scheduler)
+			routine.NewHandler(routine.NewService(dbgen.New(pool))).Routes(authenticated)
 			// Calendar apps refresh feeds often; 60 at once, then one a second.
 			feedLimit := httpapi.NewIPLimiter(time.Second, 60, nil)
 			calendar.NewHandler(pool, cfg.Location).Routes(authenticated, api, feedLimit.Middleware())

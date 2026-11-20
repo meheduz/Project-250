@@ -21,6 +21,7 @@ const navGroups: { title?: string; items: NavItem[] }[] = [
     title: "Teaching",
     items: [
       { href: "/schedule", label: "Schedule" },
+      { href: "/routine", label: "Weekly routine" },
       { href: "/exams", label: "Exams" },
       { href: "/timetables", label: "Timetables", roles: schedulerRoles },
       { href: "/availability", label: "Availability", roles: teachingRoles },
