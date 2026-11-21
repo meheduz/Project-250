@@ -35,6 +35,12 @@ type Unavailability struct {
 	End       int    `json:"end"`
 }
 
+// Workload caps how many sessions a week a faculty member may teach.
+type Workload struct {
+	FacultyID   string `json:"faculty_id"`
+	MaxSessions int    `json:"max_sessions"`
+}
+
 // Preference describes a soft teaching preference. A solution may violate it,
 // but the optimizer assigns a penalty so better-fitting solutions win.
 type Preference struct {

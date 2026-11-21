@@ -4,6 +4,7 @@ import (
 	"campusflow/services/scheduler/domain"
 	"campusflow/services/scheduler/solver"
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -150,5 +151,24 @@ func TestConstraintHelpers(t *testing.T) {
 	report := CheckRequest(request())
 	if CountErrors(report) != 0 || !HasRoom(request(), 1) || len(Weekdays(request())) != 1 {
 		t.Fatal("constraint helpers returned incorrect results")
+	}
+}
+
+func TestRequestCarriesLimits(t *testing.T) {
+	request := Request{
+		TermID:    1,
+		Offerings: []domain.Offering{{ID: 1, FacultyID: "rahim", SectionID: 1, RequiredSlots: 2}},
+		Slots:     []domain.Slot{{Weekday: 1, Start: 540, End: 600, RoomID: 1}, {Weekday: 2, Start: 540, End: 600, RoomID: 1}},
+		Limits:    []domain.Workload{{FacultyID: "rahim", MaxSessions: 1}},
+	}
+	if got := request.SolverRequest().Limits; len(got) != 1 || got[0].MaxSessions != 1 {
+		t.Fatalf("limits not passed to the solver: %+v", got)
+	}
+	if err := ValidateRequest(request); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	request.Limits[0].MaxSessions = 2
+	if err := ValidateRequest(request); err != nil {
+		t.Fatalf("within the limit: %v", err)
 	}
 }

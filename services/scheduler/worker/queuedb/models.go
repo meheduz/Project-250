@@ -60,12 +60,13 @@ type CourseOffering struct {
 }
 
 type Department struct {
-	ID        int64
-	Name      string
-	Code      string
-	CreatedAt pgtype.Timestamptz
-	SchoolID  pgtype.Int8
-	Kind      string
+	ID                int64
+	Name              string
+	Code              string
+	CreatedAt         pgtype.Timestamptz
+	SchoolID          pgtype.Int8
+	Kind              string
+	MaxWeeklySessions pgtype.Int4
 }
 
 type Equipment struct {

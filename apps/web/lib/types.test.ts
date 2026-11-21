@@ -1,4 +1,4 @@
-import { bookingNeedsApproval, hasRole, manageableRoles, schedulerRoles, userAdminRoles } from "./types";
+import { bookingNeedsApproval, hasRole, limitSource, manageableRoles, schedulerRoles, userAdminRoles } from "./types";
 
 describe("hasRole", () => {
   it("allows listed roles only", () => {
@@ -25,5 +25,16 @@ describe("bookingNeedsApproval", () => {
       expect(bookingNeedsApproval(role)).toBe(false);
     }
     expect(bookingNeedsApproval(undefined)).toBe(false);
+  });
+});
+
+describe("limitSource", () => {
+  const row = (own: number | null, department: number | null, limit: number) => ({ max_weekly_sessions: own, department_max_weekly_sessions: department, weekly_limit: limit });
+  it("names where a teacher's weekly limit comes from", () => {
+    expect(limitSource(row(null, null, 18))).toBe("default");
+    expect(limitSource(row(9, 4, 4))).toBe("department");
+    expect(limitSource(row(null, 4, 4))).toBe("department");
+    expect(limitSource(row(2, 4, 2))).toBe("own");
+    expect(limitSource(row(12, null, 12))).toBe("own");
   });
 });

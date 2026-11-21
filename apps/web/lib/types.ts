@@ -120,7 +120,15 @@ export type Timetable = {
 
 export type School = { id: number; name: string; code: string };
 // A school_id of 0 means none.
-export type Department = { id: number; name: string; code: string; school_id: number; kind: "department" | "institute" };
+export type Department = {
+  id: number;
+  name: string;
+  code: string;
+  school_id: number;
+  kind: "department" | "institute";
+  // The most weekly sessions any of its teachers may be given; null for none.
+  max_weekly_sessions?: number | null;
+};
 export type Program = { id: number; department_id: number; name: string; code: string; level: string; semesters: number };
 export type Course = { id: number; department_id: number; code: string; title: string; credits: number; requires_lab: boolean };
 export type Section = { id: number; program_id: number; name: string; semester: number; student_count: number; session: string };
@@ -151,7 +159,24 @@ export type Enrolment = {
   program_name: string;
   department_name: string;
 };
-export type Teacher = { id: string; full_name: string; email: string; max_weekly_sessions: number | null };
+export type Teacher = {
+  id: string;
+  full_name: string;
+  email: string;
+  max_weekly_sessions: number | null;
+  department_max_weekly_sessions: number | null;
+  // The limit that applies: the lower of the two, or 18 when neither is set.
+  weekly_limit: number;
+};
+
+export const defaultWeeklyLimit = 18;
+
+// limitSource says where a teacher's weekly limit comes from.
+export function limitSource(row: { max_weekly_sessions: number | null; department_max_weekly_sessions: number | null; weekly_limit: number }): string {
+  if (row.max_weekly_sessions === null && row.department_max_weekly_sessions === null) return "default";
+  if (row.department_max_weekly_sessions !== null && row.weekly_limit === row.department_max_weekly_sessions && row.max_weekly_sessions !== row.weekly_limit) return "department";
+  return "own";
+}
 export type AvailabilityWindow = { id: number; weekday: number; start_minute: number; end_minute: number };
 export type Exam = {
   id: number;

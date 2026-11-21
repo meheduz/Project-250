@@ -17,8 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// defaultMaxSessions applies to teachers nobody has set a limit for.
-const defaultMaxSessions = 18
 
 type Handler struct {
 	pool *pgxpool.Pool
@@ -251,10 +249,8 @@ func (h *Handler) createOffering(ctx context.Context, in offeringInput) (dbgen.C
 		if err != nil {
 			return err
 		}
-		limit, err := q.GetMaxSessions(ctx, in.FacultyID)
-		if err == pgx.ErrNoRows {
-			limit, err = defaultMaxSessions, nil
-		}
+		// The lower of the teacher's and their department's limit.
+		limit, err := q.WeeklyLimit(ctx, in.FacultyID)
 		if err != nil {
 			return err
 		}

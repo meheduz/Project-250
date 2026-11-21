@@ -30,6 +30,7 @@ type Request struct {
 	Rooms       []domain.Room           `json:"rooms,omitempty"`
 	Unavailable []domain.Unavailability `json:"unavailable,omitempty"`
 	Preferences []domain.Preference     `json:"preferences,omitempty"`
+	Limits      []domain.Workload       `json:"limits,omitempty"`
 }
 
 // Size limits keep one request from tying up a worker or the database.
@@ -44,7 +45,7 @@ const (
 func (r Request) SolverRequest() solver.Request { return r.solverRequest() }
 
 func (r Request) solverRequest() solver.Request {
-	return solver.Request{Offerings: r.Offerings, Slots: r.Slots, Rooms: r.Rooms, Unavailable: r.Unavailable, Preferences: r.Preferences}
+	return solver.Request{Offerings: r.Offerings, Slots: r.Slots, Rooms: r.Rooms, Unavailable: r.Unavailable, Preferences: r.Preferences, Limits: r.Limits}
 }
 
 type Job struct {
@@ -147,7 +148,7 @@ func ValidateRequest(request Request) error {
 		return fmt.Errorf("%w: offerings and slots are required", ErrInvalid)
 	}
 	if len(request.Offerings) > MaxOfferings || len(request.Slots) > MaxSlots ||
-		len(request.Rooms) > MaxRooms || len(request.Unavailable) > MaxUnavailable {
+		len(request.Rooms) > MaxRooms || len(request.Unavailable) > MaxUnavailable || len(request.Limits) > MaxOfferings {
 		return fmt.Errorf("%w: request is too large", ErrInvalid)
 	}
 	if err := solver.ValidateRequest(request.solverRequest()); err != nil {

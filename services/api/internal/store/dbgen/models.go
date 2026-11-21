@@ -60,12 +60,13 @@ type CourseOffering struct {
 }
 
 type Department struct {
-	ID        int64              `json:"id"`
-	Name      string             `json:"name"`
-	Code      string             `json:"code"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	SchoolID  pgtype.Int8        `json:"school_id"`
-	Kind      string             `json:"kind"`
+	ID                int64              `json:"id"`
+	Name              string             `json:"name"`
+	Code              string             `json:"code"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	SchoolID          pgtype.Int8        `json:"school_id"`
+	Kind              string             `json:"kind"`
+	MaxWeeklySessions pgtype.Int4        `json:"max_weekly_sessions"`
 }
 
 type Equipment struct {

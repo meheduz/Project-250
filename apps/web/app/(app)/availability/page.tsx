@@ -1,14 +1,70 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { api } from "../../../lib/api";
 import { clock, minutesOf, weekdayName, weekdays } from "../../../lib/format";
 import { useList } from "../../../lib/query";
 import { useSession } from "../../../lib/session";
-import { hasRole, schedulerRoles, teachingRoles, type AvailabilityWindow, type Teacher } from "../../../lib/types";
+import { hasRole, limitSource, schedulerRoles, teachingRoles, type AvailabilityWindow, type Data, type Department, type Teacher, type User } from "../../../lib/types";
 import { RecordForm } from "../../forms";
 import { Records } from "../../resource";
 import { Loading, PageHeader, Select } from "../../ui";
 import { RequireRole } from "../require-role";
+
+// DepartmentLimit lets a department admin or head of department cap the
+// weekly sessions of every teacher in their department; super admins choose
+// the department.
+function DepartmentLimit() {
+  const session = useSession().data;
+  const superAdmin = session?.role === "super_admin";
+  const departments = useList<Department>("/departments");
+  const me = useQuery({
+    queryKey: ["/users", session?.user_id],
+    queryFn: () => api<Data<User>>(`/users/${session?.user_id}`).then((b) => b.data),
+    enabled: !!session && !superAdmin,
+  });
+  const [chosen, setChosen] = useState(0);
+  const id = superAdmin ? chosen || departments.data?.[0]?.id : me.data?.department_id;
+  const department = departments.data?.find((item) => item.id === id);
+  if (departments.isPending || (!superAdmin && me.isPending)) return null;
+  if (!department) {
+    return <p className="mb-6 text-sm text-slate-500">Your account has no department, so there is no department teaching limit to set.</p>;
+  }
+  return (
+    <div className="mb-8">
+      {superAdmin && departments.data && departments.data.length > 1 ? (
+        <div className="mb-3 w-72">
+          <label htmlFor="limit-department" className="mb-1.5 block text-sm font-medium text-slate-700">
+            Department
+          </label>
+          <Select id="limit-department" value={department.id} onChange={(event) => setChosen(Number(event.target.value))}>
+            {departments.data.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.code} · {item.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : null}
+      <RecordForm
+        key={`department-${department.id}-${department.max_weekly_sessions ?? ""}`}
+        title={`Teaching limit for ${department.code}`}
+        fields={[
+          {
+            name: "max_weekly_sessions",
+            label: "Most sessions a week per teacher",
+            type: "number",
+            optional: true,
+            hint: "Applies to every teacher in the department; a teacher's own limit below can only lower it. Leave empty for none (18 then applies).",
+          },
+        ]}
+        initial={{ max_weekly_sessions: department.max_weekly_sessions ?? "" }}
+        submit={(body) => ({ path: `/departments/${department.id}/workload`, method: "PUT", body: { max_weekly_sessions: body.max_weekly_sessions ?? null } })}
+      />
+    </div>
+  );
+}
 
 function Availability() {
   const session = useSession().data;
@@ -21,6 +77,7 @@ function Availability() {
   return (
     <>
       <PageHeader eyebrow="Teaching" title="Availability" description="Timetables only place classes inside these windows. With no windows, any time is allowed." />
+      {scheduler ? <DepartmentLimit /> : null}
       {scheduler && teachers.data ? (
         <div className="mb-6 w-72">
           <label htmlFor="teacher" className="mb-1.5 block text-sm font-medium text-slate-700">
@@ -47,7 +104,14 @@ function Availability() {
             <RecordForm
               key={`load-${user}`}
               title="Workload limit"
-              fields={[{ name: "max_weekly_sessions", label: "Most sessions a week", type: "number", hint: "18 applies while this is empty." }]}
+              fields={[
+                {
+                  name: "max_weekly_sessions",
+                  label: "Most sessions a week",
+                  type: "number",
+                  hint: `Now ${teacher.weekly_limit} (${limitSource(teacher)}). The department's limit, if lower, still applies.`,
+                },
+              ]}
               initial={teacher}
               submit={(body) => ({ path: `/faculty/${user}/workload`, method: "PUT", body })}
             />
