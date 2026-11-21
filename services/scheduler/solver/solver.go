@@ -290,34 +290,6 @@ func roomPenalty(assignments []Assignment, offerings map[int64]domain.Offering, 
 	return penalty
 }
 
-func (p *problem) search(sessions []domain.Offering, slots []domain.Slot, result *[]Assignment) bool {
-	p.steps++
-	if p.steps%checkEvery == 0 && p.ctx != nil {
-		if err := p.ctx.Err(); err != nil {
-			p.stopped = err
-		}
-	}
-	if p.stopped != nil {
-		return false
-	}
-	index := len(*result)
-	if index == len(sessions) {
-		return true
-	}
-	offering := sessions[index]
-	for _, candidate := range slots {
-		if !p.allowed(candidate, offering, *result) {
-			continue
-		}
-		*result = append(*result, Assignment{OfferingID: offering.ID, Slot: candidate})
-		if p.search(sessions, slots, result) {
-			return true
-		}
-		*result = (*result)[:len(*result)-1]
-	}
-	return false
-}
-
 func score(assignments []Assignment) int {
 	if len(assignments) < 2 {
 		return 0
