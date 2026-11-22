@@ -136,20 +136,27 @@ func (q *Queries) RoomUsageReport(ctx context.Context, arg RoomUsageReportParams
 
 const workloadReport = `-- name: WorkloadReport :many
 SELECT u.id::text AS id, u.full_name, p.max_weekly_sessions,
+       COALESCE(d.code, '')::text AS department_code,
+       d.max_weekly_sessions AS department_max_weekly_sessions,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit,
        COALESCE(SUM(o.weekly_sessions), 0)::int AS assigned_sessions
 FROM users u JOIN roles r ON r.id = u.role_id
 LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
 LEFT JOIN course_offerings o ON o.faculty_id = u.id AND o.term_id = $1
 WHERE u.is_active AND r.name IN ('faculty', 'hod')
-GROUP BY u.id, p.max_weekly_sessions
+GROUP BY u.id, p.max_weekly_sessions, d.code, d.max_weekly_sessions
 ORDER BY assigned_sessions DESC, u.full_name
 `
 
 type WorkloadReportRow struct {
-	ID                string      `json:"id"`
-	FullName          string      `json:"full_name"`
-	MaxWeeklySessions pgtype.Int4 `json:"max_weekly_sessions"`
-	AssignedSessions  int32       `json:"assigned_sessions"`
+	ID                          string      `json:"id"`
+	FullName                    string      `json:"full_name"`
+	MaxWeeklySessions           pgtype.Int4 `json:"max_weekly_sessions"`
+	DepartmentCode              string      `json:"department_code"`
+	DepartmentMaxWeeklySessions pgtype.Int4 `json:"department_max_weekly_sessions"`
+	WeeklyLimit                 int32       `json:"weekly_limit"`
+	AssignedSessions            int32       `json:"assigned_sessions"`
 }
 
 func (q *Queries) WorkloadReport(ctx context.Context, termID int64) ([]WorkloadReportRow, error) {
@@ -165,6 +172,9 @@ func (q *Queries) WorkloadReport(ctx context.Context, termID int64) ([]WorkloadR
 			&i.ID,
 			&i.FullName,
 			&i.MaxWeeklySessions,
+			&i.DepartmentCode,
+			&i.DepartmentMaxWeeklySessions,
+			&i.WeeklyLimit,
 			&i.AssignedSessions,
 		); err != nil {
 			return nil, err

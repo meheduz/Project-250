@@ -47,6 +47,25 @@ func (s *Service) TermRequest(ctx context.Context, termID int64, grid Grid) (job
 		})
 	}
 
+	// Each teacher's weekly limit: the lower of their own and their
+	// department's. The solver refuses a request that breaks one; checking
+	// here first names the teacher.
+	limits, err := s.q.TermWeeklyLimits(ctx, termID)
+	if err != nil {
+		return request, err
+	}
+	load := map[string]int{}
+	for _, item := range request.Offerings {
+		load[item.FacultyID] += item.RequiredSlots
+	}
+	for _, teacher := range limits {
+		request.Limits = append(request.Limits, domain.Workload{FacultyID: teacher.ID, MaxSessions: int(teacher.WeeklyLimit)})
+		if load[teacher.ID] > int(teacher.WeeklyLimit) {
+			return request, fmt.Errorf("%w: %s has %d sessions a week this term, more than their limit of %d; move an offering to another teacher or raise the limit",
+				jobs.ErrInvalid, teacher.FullName, load[teacher.ID], teacher.WeeklyLimit)
+		}
+	}
+
 	rooms, err := s.q.ListFacilities(ctx)
 	if err != nil {
 		return request, err

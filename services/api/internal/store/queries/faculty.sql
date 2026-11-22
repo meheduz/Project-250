@@ -5,14 +5,38 @@ FROM users u JOIN roles r ON r.id = u.role_id
 WHERE u.id = sqlc.arg(id)::text::uuid FOR UPDATE OF u;
 
 -- name: ListFaculty :many
-SELECT u.id::text AS id, u.full_name, u.email::text AS email, p.max_weekly_sessions
+SELECT u.id::text AS id, u.full_name, u.email::text AS email, p.max_weekly_sessions,
+       d.max_weekly_sessions AS department_max_weekly_sessions,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
 FROM users u JOIN roles r ON r.id = u.role_id
 LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
 WHERE u.is_active AND r.name IN ('faculty', 'hod')
 ORDER BY u.full_name;
 
--- name: GetMaxSessions :one
-SELECT max_weekly_sessions FROM faculty_profiles WHERE user_id = sqlc.arg(user_id)::text::uuid;
+-- name: WeeklyLimit :one
+-- The limit that applies to a teacher: see teacher_weekly_limit.
+SELECT teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
+FROM users u
+LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
+WHERE u.id = sqlc.arg(user_id)::text::uuid;
+
+-- name: TermWeeklyLimits :many
+-- The limit of every teacher with an offering in the term.
+SELECT u.id::text AS id, u.full_name,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
+FROM users u
+LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
+WHERE u.id IN (SELECT faculty_id FROM course_offerings WHERE term_id = sqlc.arg(term_id))
+ORDER BY u.full_name;
+
+-- name: UserDepartment :one
+SELECT COALESCE(department_id, 0)::bigint AS department_id FROM users WHERE id = sqlc.arg(user_id)::text::uuid;
+
+-- name: SetDepartmentMaxSessions :execrows
+UPDATE departments SET max_weekly_sessions = sqlc.narg(max_weekly_sessions) WHERE id = sqlc.arg(id);
 
 -- name: SetMaxSessions :exec
 INSERT INTO faculty_profiles (user_id, max_weekly_sessions)

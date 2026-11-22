@@ -540,15 +540,16 @@ func (q *Queries) ListCourses(ctx context.Context) ([]ListCoursesRow, error) {
 }
 
 const listDepartments = `-- name: ListDepartments :many
-SELECT id, name, code, COALESCE(school_id, 0)::bigint AS school_id, kind FROM departments ORDER BY code
+SELECT id, name, code, COALESCE(school_id, 0)::bigint AS school_id, kind, max_weekly_sessions FROM departments ORDER BY code
 `
 
 type ListDepartmentsRow struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Code     string `json:"code"`
-	SchoolID int64  `json:"school_id"`
-	Kind     string `json:"kind"`
+	ID                int64       `json:"id"`
+	Name              string      `json:"name"`
+	Code              string      `json:"code"`
+	SchoolID          int64       `json:"school_id"`
+	Kind              string      `json:"kind"`
+	MaxWeeklySessions pgtype.Int4 `json:"max_weekly_sessions"`
 }
 
 // A school_id of 0 means none.
@@ -567,6 +568,7 @@ func (q *Queries) ListDepartments(ctx context.Context) ([]ListDepartmentsRow, er
 			&i.Code,
 			&i.SchoolID,
 			&i.Kind,
+			&i.MaxWeeklySessions,
 		); err != nil {
 			return nil, err
 		}

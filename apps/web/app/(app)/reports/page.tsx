@@ -4,12 +4,20 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { api, errorMessage } from "../../../lib/api";
 import { useList } from "../../../lib/query";
-import { reportRoles, type Data, type Term } from "../../../lib/types";
+import { limitSource, reportRoles, type Data, type Term } from "../../../lib/types";
 import { ErrorBanner, Input, Loading, PageHeader, Select, Table } from "../../ui";
 import { RequireRole } from "../require-role";
 
 type RoomUsage = { id: number; name: string; code: string; bookings: number; booked_hours: number; utilization: number };
-type Workload = { id: string; full_name: string; max_weekly_sessions: number | null; assigned_sessions: number };
+type Workload = {
+  id: string;
+  full_name: string;
+  department_code: string;
+  max_weekly_sessions: number | null;
+  department_max_weekly_sessions: number | null;
+  weekly_limit: number;
+  assigned_sessions: number;
+};
 type EquipmentSummary = { states: { state: string; total: number }[]; overdue_loans: number };
 type MaintenanceSummary = { status: string; priority: string; total: number };
 
@@ -97,10 +105,16 @@ function Reports() {
           </div>
           <Report
             title="Teaching workload"
-            head={["Teacher", "Sessions a week", "Limit"]}
+            head={["Teacher", "Department", "Sessions a week", "Limit", "Department limit"]}
             query={workload}
             empty="There are no teachers."
-            rows={(item) => [item.full_name, item.assigned_sessions, item.max_weekly_sessions ?? "18 (default)"]}
+            rows={(item) => [
+              item.full_name,
+              item.department_code || "—",
+              item.assigned_sessions > item.weekly_limit ? `${item.assigned_sessions} (over the limit)` : item.assigned_sessions,
+              `${item.weekly_limit} (${limitSource(item)})`,
+              item.department_max_weekly_sessions ?? "—",
+            ]}
           />
         </>
       )}

@@ -13,12 +13,16 @@ ORDER BY booked_hours DESC, f.code;
 
 -- name: WorkloadReport :many
 SELECT u.id::text AS id, u.full_name, p.max_weekly_sessions,
+       COALESCE(d.code, '')::text AS department_code,
+       d.max_weekly_sessions AS department_max_weekly_sessions,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit,
        COALESCE(SUM(o.weekly_sessions), 0)::int AS assigned_sessions
 FROM users u JOIN roles r ON r.id = u.role_id
 LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
 LEFT JOIN course_offerings o ON o.faculty_id = u.id AND o.term_id = sqlc.arg(term_id)
 WHERE u.is_active AND r.name IN ('faculty', 'hod')
-GROUP BY u.id, p.max_weekly_sessions
+GROUP BY u.id, p.max_weekly_sessions, d.code, d.max_weekly_sessions
 ORDER BY assigned_sessions DESC, u.full_name;
 
 -- name: EquipmentReport :many

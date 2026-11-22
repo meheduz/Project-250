@@ -9,7 +9,7 @@ DELETE FROM schools WHERE id = $1;
 
 -- A school_id of 0 means none.
 -- name: ListDepartments :many
-SELECT id, name, code, COALESCE(school_id, 0)::bigint AS school_id, kind FROM departments ORDER BY code;
+SELECT id, name, code, COALESCE(school_id, 0)::bigint AS school_id, kind, max_weekly_sessions FROM departments ORDER BY code;
 -- name: CreateDepartment :one
 INSERT INTO departments (name, code, school_id, kind)
 VALUES (sqlc.arg(name), sqlc.arg(code), NULLIF(sqlc.arg(school_id)::bigint, 0), sqlc.arg(kind))

@@ -67,17 +67,6 @@ func (q *Queries) AssignedSessions(ctx context.Context, arg AssignedSessionsPara
 	return total, err
 }
 
-const getMaxSessions = `-- name: GetMaxSessions :one
-SELECT max_weekly_sessions FROM faculty_profiles WHERE user_id = $1::text::uuid
-`
-
-func (q *Queries) GetMaxSessions(ctx context.Context, userID string) (int32, error) {
-	row := q.db.QueryRow(ctx, getMaxSessions, userID)
-	var max_weekly_sessions int32
-	err := row.Scan(&max_weekly_sessions)
-	return max_weekly_sessions, err
-}
-
 const getTeacher = `-- name: GetTeacher :one
 SELECT u.id::text AS id, u.full_name, r.name AS role, u.is_active
 FROM users u JOIN roles r ON r.id = u.role_id
@@ -144,18 +133,23 @@ func (q *Queries) ListAvailability(ctx context.Context, userID string) ([]ListAv
 }
 
 const listFaculty = `-- name: ListFaculty :many
-SELECT u.id::text AS id, u.full_name, u.email::text AS email, p.max_weekly_sessions
+SELECT u.id::text AS id, u.full_name, u.email::text AS email, p.max_weekly_sessions,
+       d.max_weekly_sessions AS department_max_weekly_sessions,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
 FROM users u JOIN roles r ON r.id = u.role_id
 LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
 WHERE u.is_active AND r.name IN ('faculty', 'hod')
 ORDER BY u.full_name
 `
 
 type ListFacultyRow struct {
-	ID                string      `json:"id"`
-	FullName          string      `json:"full_name"`
-	Email             string      `json:"email"`
-	MaxWeeklySessions pgtype.Int4 `json:"max_weekly_sessions"`
+	ID                          string      `json:"id"`
+	FullName                    string      `json:"full_name"`
+	Email                       string      `json:"email"`
+	MaxWeeklySessions           pgtype.Int4 `json:"max_weekly_sessions"`
+	DepartmentMaxWeeklySessions pgtype.Int4 `json:"department_max_weekly_sessions"`
+	WeeklyLimit                 int32       `json:"weekly_limit"`
 }
 
 func (q *Queries) ListFaculty(ctx context.Context) ([]ListFacultyRow, error) {
@@ -172,6 +166,8 @@ func (q *Queries) ListFaculty(ctx context.Context) ([]ListFacultyRow, error) {
 			&i.FullName,
 			&i.Email,
 			&i.MaxWeeklySessions,
+			&i.DepartmentMaxWeeklySessions,
+			&i.WeeklyLimit,
 		); err != nil {
 			return nil, err
 		}
@@ -238,6 +234,23 @@ func (q *Queries) RemoveAvailability(ctx context.Context, arg RemoveAvailability
 	return result.RowsAffected(), nil
 }
 
+const setDepartmentMaxSessions = `-- name: SetDepartmentMaxSessions :execrows
+UPDATE departments SET max_weekly_sessions = $1 WHERE id = $2
+`
+
+type SetDepartmentMaxSessionsParams struct {
+	MaxWeeklySessions pgtype.Int4 `json:"max_weekly_sessions"`
+	ID                int64       `json:"id"`
+}
+
+func (q *Queries) SetDepartmentMaxSessions(ctx context.Context, arg SetDepartmentMaxSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setDepartmentMaxSessions, arg.MaxWeeklySessions, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setMaxSessions = `-- name: SetMaxSessions :exec
 INSERT INTO faculty_profiles (user_id, max_weekly_sessions)
 VALUES ($1::text::uuid, $2)
@@ -252,4 +265,68 @@ type SetMaxSessionsParams struct {
 func (q *Queries) SetMaxSessions(ctx context.Context, arg SetMaxSessionsParams) error {
 	_, err := q.db.Exec(ctx, setMaxSessions, arg.UserID, arg.MaxWeeklySessions)
 	return err
+}
+
+const termWeeklyLimits = `-- name: TermWeeklyLimits :many
+SELECT u.id::text AS id, u.full_name,
+       teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
+FROM users u
+LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
+WHERE u.id IN (SELECT faculty_id FROM course_offerings WHERE term_id = $1)
+ORDER BY u.full_name
+`
+
+type TermWeeklyLimitsRow struct {
+	ID          string `json:"id"`
+	FullName    string `json:"full_name"`
+	WeeklyLimit int32  `json:"weekly_limit"`
+}
+
+// The limit of every teacher with an offering in the term.
+func (q *Queries) TermWeeklyLimits(ctx context.Context, termID int64) ([]TermWeeklyLimitsRow, error) {
+	rows, err := q.db.Query(ctx, termWeeklyLimits, termID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TermWeeklyLimitsRow{}
+	for rows.Next() {
+		var i TermWeeklyLimitsRow
+		if err := rows.Scan(&i.ID, &i.FullName, &i.WeeklyLimit); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const userDepartment = `-- name: UserDepartment :one
+SELECT COALESCE(department_id, 0)::bigint AS department_id FROM users WHERE id = $1::text::uuid
+`
+
+func (q *Queries) UserDepartment(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, userDepartment, userID)
+	var department_id int64
+	err := row.Scan(&department_id)
+	return department_id, err
+}
+
+const weeklyLimit = `-- name: WeeklyLimit :one
+SELECT teacher_weekly_limit(p.max_weekly_sessions, d.max_weekly_sessions)::int AS weekly_limit
+FROM users u
+LEFT JOIN faculty_profiles p ON p.user_id = u.id
+LEFT JOIN departments d ON d.id = u.department_id
+WHERE u.id = $1::text::uuid
+`
+
+// The limit that applies to a teacher: see teacher_weekly_limit.
+func (q *Queries) WeeklyLimit(ctx context.Context, userID string) (int32, error) {
+	row := q.db.QueryRow(ctx, weeklyLimit, userID)
+	var weekly_limit int32
+	err := row.Scan(&weekly_limit)
+	return weekly_limit, err
 }

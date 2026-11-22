@@ -27,6 +27,10 @@ type Request struct {
 	// Unavailable lists times faculty cannot teach.
 	Unavailable []domain.Unavailability `json:"unavailable,omitempty"`
 	Preferences []domain.Preference     `json:"preferences,omitempty"`
+	// Limits caps faculty members' weekly sessions. Every offering gets all
+	// its sessions, so a request that gives someone more than their limit
+	// has no solution and is refused before the search.
+	Limits []domain.Workload `json:"limits,omitempty"`
 }
 type Assignment struct {
 	OfferingID int64       `json:"offering_id"`
@@ -286,34 +290,6 @@ func roomPenalty(assignments []Assignment, offerings map[int64]domain.Offering, 
 	return penalty
 }
 
-func (p *problem) search(sessions []domain.Offering, slots []domain.Slot, result *[]Assignment) bool {
-	p.steps++
-	if p.steps%checkEvery == 0 && p.ctx != nil {
-		if err := p.ctx.Err(); err != nil {
-			p.stopped = err
-		}
-	}
-	if p.stopped != nil {
-		return false
-	}
-	index := len(*result)
-	if index == len(sessions) {
-		return true
-	}
-	offering := sessions[index]
-	for _, candidate := range slots {
-		if !p.allowed(candidate, offering, *result) {
-			continue
-		}
-		*result = append(*result, Assignment{OfferingID: offering.ID, Slot: candidate})
-		if p.search(sessions, slots, result) {
-			return true
-		}
-		*result = (*result)[:len(*result)-1]
-	}
-	return false
-}
-
 func score(assignments []Assignment) int {
 	if len(assignments) < 2 {
 		return 0
@@ -467,6 +443,35 @@ func ValidateRequest(request Request) error {
 	for _, offering := range request.Offerings {
 		if offering.ID <= 0 || offering.RequiredSlots <= 0 {
 			return errors.New("offering has invalid identity or requirements")
+		}
+	}
+	return CheckLimits(request)
+}
+
+// CheckLimits refuses a request that gives a faculty member more weekly
+// sessions than their limit.
+func CheckLimits(request Request) error {
+	if len(request.Limits) == 0 {
+		return nil
+	}
+	limits := map[string]int{}
+	for _, limit := range request.Limits {
+		if limit.FacultyID == "" || limit.MaxSessions <= 0 {
+			return errors.New("a workload limit needs a faculty member and a positive maximum")
+		}
+		limits[limit.FacultyID] = limit.MaxSessions
+	}
+	load := map[string]int{}
+	var faculty []string
+	for _, offering := range request.Offerings {
+		if _, seen := load[offering.FacultyID]; !seen {
+			faculty = append(faculty, offering.FacultyID)
+		}
+		load[offering.FacultyID] += offering.RequiredSlots
+	}
+	for _, id := range faculty {
+		if limit, ok := limits[id]; ok && load[id] > limit {
+			return fmt.Errorf("faculty %s needs %d sessions a week, more than their limit of %d", id, load[id], limit)
 		}
 	}
 	return nil
