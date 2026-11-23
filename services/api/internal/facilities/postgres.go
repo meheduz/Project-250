@@ -22,6 +22,9 @@ type DB interface {
 type PostgresStore struct {
 	db DB
 	q  *dbgen.Queries
+	// Location is the campus time zone, in which timetable periods are
+	// given. Nil means UTC.
+	Location *time.Location
 }
 
 func NewPostgresStore(db DB) *PostgresStore { return &PostgresStore{db: db, q: dbgen.New(db)} }
@@ -137,6 +140,9 @@ func (p *PostgresStore) CreateReservation(ctx context.Context, item Reservation)
 		if _, err := q.LockFacility(ctx, item.FacilityID); err != nil {
 			return err
 		}
+		if err := p.checkClasses(ctx, q, item); err != nil {
+			return err
+		}
 		var err error
 		row, err = q.CreateReservation(ctx, dbgen.CreateReservationParams{
 			FacilityID: item.FacilityID, ReservedBy: user,
@@ -148,6 +154,55 @@ func (p *PostgresStore) CreateReservation(ctx context.Context, item Reservation)
 		return Reservation{}, mapError(err)
 	}
 	return reservationFrom(reservationRow(row)), nil
+}
+
+// maxClassCheckDays bounds how many days of a long booking are checked
+// against the timetable; a booking longer than that is checked for its first
+// days only.
+const maxClassCheckDays = 31
+
+// checkClasses refuses a booking that overlaps a class the published
+// timetable puts in the same room. Timetable periods repeat every week of the
+// term, in campus time, so each day the booking touches is checked.
+func (p *PostgresStore) checkClasses(ctx context.Context, q *dbgen.Queries, item Reservation) error {
+	location := p.Location
+	if location == nil {
+		location = time.UTC
+	}
+	start, end := item.StartsAt.In(location), item.EndsAt.In(location)
+	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, location)
+	for i := 0; i < maxClassCheckDays && day.Before(end); i++ {
+		next := day.AddDate(0, 0, 1)
+		from, until := 0, 24*60
+		if start.After(day) {
+			from = start.Hour()*60 + start.Minute()
+		}
+		if end.Before(next) {
+			until = end.Hour()*60 + end.Minute()
+			if end.Second() > 0 || end.Nanosecond() > 0 {
+				until++
+			}
+		}
+		weekday := int32(day.Weekday())
+		if weekday == 0 {
+			weekday = 7
+		}
+		clash, err := q.ClassInRoom(ctx, dbgen.ClassInRoomParams{
+			Day:         pgtype.Date{Time: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC), Valid: true},
+			FacilityID:  item.FacilityID,
+			Weekday:     weekday,
+			StartMinute: int32(from),
+			EndMinute:   int32(until),
+		})
+		if err != nil {
+			return err
+		}
+		if clash {
+			return ErrClassClash
+		}
+		day = next
+	}
+	return nil
 }
 
 func (p *PostgresStore) GetReservation(ctx context.Context, id int64) (Reservation, error) {

@@ -269,7 +269,7 @@ func facilityError(c *gin.Context, err error) {
 	switch err {
 	case ErrNotFound:
 		status = 404
-	case ErrDuplicate, ErrConflict, ErrExamBooking, ErrDecided:
+	case ErrDuplicate, ErrConflict, ErrExamBooking, ErrDecided, ErrClassClash:
 		status = 409
 	case ErrInvalid, ErrPast:
 		status = 400
