@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE, UPSTREAM_TIMEOUT_MS, apiURL, downloadHeaders, readBody, sameOrigin, upstreamHeaders } from "../../../../lib/server";
+import { SESSION_COOKIE, UPSTREAM_TIMEOUT_MS, apiURL, downloadHeaders, readBody, sameOrigin, upstreamFailure, upstreamHeaders } from "../../../../lib/server";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -41,8 +41,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
   } catch (error) {
-    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
-    return NextResponse.json({ error: timedOut ? "the server took too long to answer" : "the server is unavailable" }, { status: timedOut ? 504 : 502, headers: noStore });
+    return upstreamFailure(error);
   }
   if (response.status === 401) store.delete(SESSION_COOKIE);
   if (response.status === 204) return new NextResponse(null, { status: 204, headers: noStore });
