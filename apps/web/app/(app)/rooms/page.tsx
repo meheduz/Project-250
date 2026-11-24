@@ -95,8 +95,14 @@ function BookingRequests() {
   });
   const reject = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason: string }) => api(`/reservations/${id}/reject`, { method: "POST", body: { reason } }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRejecting(null);
+      refresh();
+    },
   });
+  // The request being rejected, and the reason typed for the student.
+  const [rejecting, setRejecting] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
   if (requests.isPending || (!requests.error && requests.data.length === 0)) return null;
 
   return (
@@ -123,20 +129,45 @@ function BookingRequests() {
               </td>
               <td className="px-5 py-4 text-slate-600">{item.requester_name || "—"}</td>
               <td className="px-5 py-4 text-slate-600">{item.purpose}</td>
-              <td className="space-x-2 whitespace-nowrap px-5 py-4 text-right">
-                <Button disabled={approve.isPending || reject.isPending} onClick={() => approve.mutate(item.id)}>
-                  Approve
-                </Button>
-                <Button
-                  variant="danger"
-                  disabled={approve.isPending || reject.isPending}
-                  onClick={() => {
-                    const reason = window.prompt("Reject this request? Optionally say why; the student will see it.");
-                    if (reason !== null) reject.mutate({ id: item.id, reason: reason.trim().slice(0, 500) });
-                  }}
-                >
-                  Reject
-                </Button>
+              <td className="px-5 py-4 text-right">
+                {rejecting === item.id ? (
+                  <form
+                    className="flex flex-col items-stretch gap-2 text-left sm:items-end"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      reject.mutate({ id: item.id, reason: reason.trim().slice(0, 500) });
+                    }}
+                  >
+                    <label htmlFor={`reason-${item.id}`} className="text-xs font-medium text-slate-700">
+                      Reason (optional, the student will see it)
+                    </label>
+                    <Input id={`reason-${item.id}`} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} autoFocus />
+                    <div className="space-x-2 whitespace-nowrap">
+                      <Button type="submit" variant="danger" disabled={reject.isPending}>
+                        Reject request
+                      </Button>
+                      <Button type="button" variant="secondary" disabled={reject.isPending} onClick={() => setRejecting(null)}>
+                        Keep it
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="space-x-2 whitespace-nowrap">
+                    <Button disabled={approve.isPending || reject.isPending} onClick={() => approve.mutate(item.id)}>
+                      Approve
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={approve.isPending || reject.isPending}
+                      onClick={() => {
+                        setReason("");
+                        setRejecting(item.id);
+                      }}
+                    >
+                      Reject
+                    </Button>
+                  </div>
+                )}
               </td>
             </tr>
           ))}
