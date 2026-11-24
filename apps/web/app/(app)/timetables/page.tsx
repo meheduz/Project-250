@@ -24,9 +24,14 @@ export default function TimetablesPage() {
         title="Timetables"
         description="Drafts are reviewed, then approved ones are published for everyone to see."
         action={
-          <Link href="/timetables/jobs" className={`${buttonBase} ${buttonStyles.secondary}`}>
-            Generation jobs
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link href="/timetables/jobs" className={`${buttonBase} ${buttonStyles.secondary}`}>
+              Generation jobs
+            </Link>
+            <Link href="/timetables/jobs/new" className={`${buttonBase} ${buttonStyles.primary}`}>
+              Generate a timetable
+            </Link>
+          </div>
         }
       />
       {timetables.isPending ? (
@@ -34,7 +39,7 @@ export default function TimetablesPage() {
       ) : timetables.error ? (
         <ErrorBanner message={errorMessage(timetables.error)} />
       ) : timetables.data.length === 0 ? (
-        <EmptyState title="No timetables yet." description="Run a generation job, then create a draft timetable from its result." />
+        <EmptyState title="No timetables yet." description="Use Generate a timetable, then create a draft from the finished job." />
       ) : (
         <Table head={["Timetable", "Term", "Status", "Sessions", "Updated"]}>
           {timetables.data.map((item) => (

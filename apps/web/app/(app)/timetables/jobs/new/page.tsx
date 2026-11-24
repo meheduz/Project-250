@@ -4,11 +4,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { api, errorMessage } from "../../../../../lib/api";
-import { minutesOf, weekdays } from "../../../../../lib/format";
+import { campusWeek, minutesOf, weekdayName } from "../../../../../lib/format";
 import { useList } from "../../../../../lib/query";
 import type { Data, ScheduleJob, Term } from "../../../../../lib/types";
 import { Button, Card, ErrorBanner, Field, Input, PageHeader, Select, Textarea } from "../../../../ui";
@@ -131,8 +131,19 @@ function TermForm() {
   const {
     register,
     handleSubmit,
+    setValue,
+    getValues,
     formState: { errors },
-  } = useForm<TermValues>({ resolver: zodResolver(termSchema), defaultValues: { days: [], periods: "" } });
+  } = useForm<TermValues>({
+    resolver: zodResolver(termSchema),
+    // The campus teaching week, Sunday to Thursday, as a starting point.
+    defaultValues: { term_id: "", days: ["7", "1", "2", "3", "4"], periods: "" },
+  });
+  // With a single term there is nothing to choose.
+  const onlyTerm = terms.data?.length === 1 ? terms.data[0].id : undefined;
+  useEffect(() => {
+    if (onlyTerm !== undefined && !getValues("term_id")) setValue("term_id", String(onlyTerm));
+  }, [onlyTerm, getValues, setValue]);
   const queue = useMutation({
     mutationFn: (values: TermValues) =>
       api<Data<ScheduleJob>>(`/terms/${values.term_id}/generate`, {
@@ -168,10 +179,10 @@ function TermForm() {
         <fieldset>
           <legend className="mb-1.5 text-sm font-medium text-slate-700">Teaching days</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {weekdays.map((day, index) => (
+            {campusWeek.map((day) => (
               <label key={day} className="flex items-center gap-1.5 text-sm text-slate-700">
-                <input type="checkbox" value={index + 1} className="size-4 rounded border-slate-300" {...register("days")} />
-                {day}
+                <input type="checkbox" value={day} className="size-4 rounded border-slate-300" {...register("days")} />
+                {weekdayName(day)}
               </label>
             ))}
           </div>

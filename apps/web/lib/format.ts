@@ -1,5 +1,14 @@
 export const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
+// The week as it runs on campus, Sunday first, as day numbers (1 = Monday,
+// 7 = Sunday).
+export const campusWeek = [7, 1, 2, 3, 4, 5, 6];
+
+// weekOrder sorts day numbers into campusWeek order.
+export function weekOrder(a: number, b: number): number {
+  return (a % 7) - (b % 7);
+}
+
 export function weekdayName(day: number): string {
   return weekdays[day - 1] ?? `Day ${day}`;
 }

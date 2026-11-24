@@ -1,4 +1,4 @@
-import { clock, minutesOf, slotTime, weekdayName, describeChange } from "./format";
+import { campusWeek, clock, minutesOf, slotTime, weekOrder, weekdayName, describeChange } from "./format";
 
 describe("format", () => {
   it("converts between times and minutes", () => {
@@ -19,5 +19,12 @@ describe("describeChange", () => {
     expect(describeChange("DELETE", "/api/v1/faculty/:user/availability/:id")).toBe("Deleted availability window");
     expect(describeChange("POST", "/api/v1/auth/password")).toBe("Changed their password");
     expect(describeChange("POST", "/api/v1/unknown")).toBe("POST /api/v1/unknown");
+  });
+});
+
+describe("campus week", () => {
+  it("runs Sunday to Saturday", () => {
+    expect(campusWeek.map(weekdayName)).toEqual(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
+    expect([1, 7, 4, 2].sort(weekOrder)).toEqual([7, 1, 2, 4]);
   });
 });
