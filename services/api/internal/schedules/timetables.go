@@ -246,5 +246,14 @@ func (s *Service) announce(ctx context.Context, termID int64) {
 		log.Printf("notify term %d: %v", termID, err)
 		return
 	}
-	s.Notify.Send(ctx, "schedule", "Timetable published", fmt.Sprintf("The timetable for term %d is on the Schedule page.", termID), audience...)
+	s.Notify.Send(ctx, "schedule", "Timetable published", publishedMessage(ctx, s.q, termID), audience...)
+}
+
+// publishedMessage names the term by its name, falling back to its number.
+func publishedMessage(ctx context.Context, q *dbgen.Queries, termID int64) string {
+	term := fmt.Sprintf("term %d", termID)
+	if row, err := q.RoutineTerm(ctx, termID); err == nil && row.Name != "" {
+		term = row.Name
+	}
+	return fmt.Sprintf("The timetable for %s is published. Your classes are on the Weekly routine page.", term)
 }

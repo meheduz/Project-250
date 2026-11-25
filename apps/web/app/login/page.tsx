@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { api, errorMessage } from "../../lib/api";
@@ -58,6 +58,17 @@ function LoginForm() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<Values>({ resolver: zodResolver(schema) });
+  // The API sleeps when idle on the free hosting plan; a sign-in that takes a
+  // while is most likely waiting for it to wake, so say so.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!isSubmitting) {
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, [isSubmitting]);
 
   async function onSubmit(values: Values) {
     setError(undefined);
@@ -84,6 +95,11 @@ function LoginForm() {
       <Button type="submit" disabled={isSubmitting} className="w-full">
         {isSubmitting ? "Signing in…" : "Sign in"}
       </Button>
+      {slow ? (
+        <p role="status" className="text-center text-sm text-slate-600">
+          Waking the server up. The first sign-in after a quiet spell can take up to a minute.
+        </p>
+      ) : null}
     </form>
     </>
   );

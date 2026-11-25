@@ -60,3 +60,19 @@ JOIN facilities f ON f.id = r.facility_id
 WHERE r.reserved_by = $1 AND r.ends_at > now()
 ORDER BY r.starts_at
 LIMIT 200;
+
+-- name: ClassInRoom :one
+-- Whether a published timetable whose term covers the day has a class in the
+-- room on that weekday (1 = Monday) overlapping [start_minute, end_minute).
+SELECT EXISTS (
+    SELECT 1
+    FROM timetables t
+    JOIN academic_terms a ON a.id = t.term_id
+    CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+    WHERE t.status = 'published'
+      AND sqlc.arg(day)::date BETWEEN a.starts_on AND a.ends_on
+      AND (s.session -> 'slot' ->> 'room_id')::bigint = sqlc.arg(facility_id)::bigint
+      AND (s.session -> 'slot' ->> 'weekday')::int = sqlc.arg(weekday)::int
+      AND (s.session -> 'slot' ->> 'start')::int < sqlc.arg(end_minute)::int
+      AND (s.session -> 'slot' ->> 'end')::int > sqlc.arg(start_minute)::int
+) AS clash;

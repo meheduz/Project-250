@@ -28,6 +28,15 @@ type BookValues = z.infer<typeof bookSchema>;
 const dateTime = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
+// bookingError explains why a booking was refused: a class from the published
+// timetable, or another booking.
+function bookingError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 409) {
+    return /class/.test(error.message) ? "The room has a class at that time in the published timetable." : "The room is already booked for part of that time.";
+  }
+  return errorMessage(error);
+}
+
 function BookingForm({ roomId, needsApproval }: { roomId: string; needsApproval: boolean }) {
   const queryClient = useQueryClient();
   const {
@@ -59,7 +68,7 @@ function BookingForm({ roomId, needsApproval }: { roomId: string; needsApproval:
       <h2 className="mb-4 text-base font-semibold text-slate-900">Book this room</h2>
       <form onSubmit={handleSubmit((values) => book.mutate(values))} noValidate className="space-y-4">
         {book.error ? (
-          <ErrorBanner message={book.error instanceof ApiError && book.error.status === 409 ? "The room is already booked for part of that time." : errorMessage(book.error)} />
+          <ErrorBanner message={bookingError(book.error)} />
         ) : null}
         {book.isSuccess ? (
           book.data.data.status === "pending" ? (

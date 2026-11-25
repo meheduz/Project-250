@@ -1,5 +1,5 @@
 vi.mock("server-only", () => ({}));
-import { clientIP, downloadHeaders, readBody, sameOrigin, upstreamHeaders, MAX_BODY_BYTES } from "./server";
+import { clientIP, downloadHeaders, readBody, sameOrigin, upstreamFailure, upstreamHeaders, MAX_BODY_BYTES } from "./server";
 
 const request = (headers: Record<string, string>, body?: string) =>
   new Request("http://0.0.0.0:3000/api/v1/facilities", { method: "POST", headers, body });
@@ -65,5 +65,19 @@ describe("downloadHeaders", () => {
     expect(downloadHeaders(true, "text/html", 'attachment; filename="x.html"')).toEqual({ "Content-Type": "application/json" });
     expect(downloadHeaders(false, "application/pdf", null)).toEqual({ "Content-Type": "application/json" });
     expect(downloadHeaders(true, "application/pdf", 'inline; filename="../x.pdf"')).toEqual({ "Content-Type": "application/pdf" });
+  });
+});
+
+describe("upstreamFailure", () => {
+  it("explains a timeout as the server starting up", async () => {
+    const response = upstreamFailure(new DOMException("timed out", "TimeoutError"));
+    expect(response.status).toBe(504);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(((await response.json()) as { error: string }).error).toMatch(/starting up/);
+  });
+  it("reports other failures as unreachable", async () => {
+    const response = upstreamFailure(new TypeError("fetch failed"));
+    expect(response.status).toBe(502);
+    expect(((await response.json()) as { error: string }).error).toMatch(/cannot be reached/);
   });
 });

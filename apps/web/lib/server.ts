@@ -1,4 +1,5 @@
 import "server-only";
+import { NextResponse } from "next/server";
 import { secureCookies, sessionCookieName } from "./session-cookie";
 
 // Name of the httpOnly cookie that holds the API token. Page scripts never see it.
@@ -85,6 +86,21 @@ export async function readBody(request: Request): Promise<string | null> {
   if (declared > MAX_BODY_BYTES) return null;
   const text = await request.text();
   return new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES ? null : text;
+}
+
+// upstreamFailure answers for an API that did not respond. On a free hosting
+// plan the API sleeps when idle and takes up to a minute to wake, so a
+// timeout says so instead of failing with a bare server error.
+export function upstreamFailure(error: unknown): NextResponse {
+  const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+  return NextResponse.json(
+    {
+      error: timedOut
+        ? "The server is starting up, which can take up to a minute after a quiet spell. Please try again shortly."
+        : "The server cannot be reached right now. Please try again in a minute.",
+    },
+    { status: timedOut ? 504 : 502, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export async function readError(response: Response): Promise<string> {

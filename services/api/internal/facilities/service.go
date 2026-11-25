@@ -15,6 +15,7 @@ var ErrForbidden = errors.New("not allowed to change this reservation")
 var ErrExamBooking = errors.New("this booking belongs to an exam; cancel the exam instead")
 var ErrPast = errors.New("a booking cannot start in the past")
 var ErrDecided = errors.New("this booking is not waiting for a decision")
+var ErrClassClash = errors.New("the room has a class at that time in the published timetable")
 
 // Booking states. A pending booking holds its time like an approved one but
 // waits for a facility manager or administrator.

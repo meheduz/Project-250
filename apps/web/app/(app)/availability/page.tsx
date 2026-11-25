@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../lib/api";
-import { clock, minutesOf, weekdayName, weekdays } from "../../../lib/format";
+import { campusWeek, clock, minutesOf, weekdayName } from "../../../lib/format";
 import { useList } from "../../../lib/query";
 import { useSession } from "../../../lib/session";
 import { hasRole, limitSource, schedulerRoles, teachingRoles, type AvailabilityWindow, type Data, type Department, type Teacher, type User } from "../../../lib/types";
@@ -121,7 +121,7 @@ function Availability() {
             title="Add a window"
             submitLabel="Add"
             fields={[
-              { name: "weekday", label: "Day", type: "select", numeric: true, options: weekdays.map((label, index) => ({ value: index + 1, label })) },
+              { name: "weekday", label: "Day", type: "select", numeric: true, options: campusWeek.map((day) => ({ value: day, label: weekdayName(day) })) },
               { name: "start", label: "From", type: "time" },
               { name: "end", label: "Until", type: "time" },
             ]}

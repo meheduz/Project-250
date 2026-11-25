@@ -1,6 +1,6 @@
 "use client";
 
-import { sectionName, slotTime, weekdayName } from "../../../lib/format";
+import { sectionName, slotTime, weekOrder, weekdayName } from "../../../lib/format";
 import { useList } from "../../../lib/query";
 import type { Assignment, Facility, Offering } from "../../../lib/types";
 import { Card } from "../../ui";
@@ -13,7 +13,7 @@ function byDay(assignments: Assignment[]): [number, Assignment[]][] {
     days.set(item.slot.weekday, list);
   }
   return [...days.entries()]
-    .sort(([a], [b]) => a - b)
+    .sort(([a], [b]) => weekOrder(a, b))
     .map(([day, list]) => [day, [...list].sort((a, b) => a.slot.start - b.slot.start || a.slot.room_id - b.slot.room_id)]);
 }
 

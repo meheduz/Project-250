@@ -85,7 +85,9 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			return nil, nil, err
 		}
 		userRepository = users.NewPostgresRepository(pool)
-		facilityStore = facilities.NewPostgresStore(pool)
+		postgresFacilities := facilities.NewPostgresStore(pool)
+		postgresFacilities.Location = cfg.Location
+		facilityStore = postgresFacilities
 		notifier = notifications.NewNotifier(pool)
 		scheduleService = schedules.NewService(pool)
 		scheduleService.Notify = notifier

@@ -116,7 +116,7 @@ function RoutineView() {
           </div>
         ) : null}
       </div>
-      {terms.isPending || mine.isPending ? (
+      {terms.isPending || (term > 0 && mine.isPending) ? (
         <Loading />
       ) : terms.error || mine.error ? (
         <ErrorBanner message={errorMessage(terms.error ?? mine.error)} />
@@ -125,7 +125,13 @@ function RoutineView() {
       ) : !section ? (
         <EmptyState
           title="No section to show."
-          description={role === "student" ? "You are not enrolled in a section yet; ask your department office." : "You do not teach any section this term."}
+          description={
+            role === "student"
+              ? "You are not enrolled in a section yet; ask your department office."
+              : role === "faculty"
+                ? "You do not teach any section this term."
+                : "Routines are shown to each section's students and teachers, and to department staff."
+          }
         />
       ) : routine.isPending ? (
         <Loading />

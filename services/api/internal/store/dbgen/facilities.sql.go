@@ -48,6 +48,44 @@ func (q *Queries) ApproveReservation(ctx context.Context, arg ApproveReservation
 	return i, err
 }
 
+const classInRoom = `-- name: ClassInRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM timetables t
+    JOIN academic_terms a ON a.id = t.term_id
+    CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+    WHERE t.status = 'published'
+      AND $1::date BETWEEN a.starts_on AND a.ends_on
+      AND (s.session -> 'slot' ->> 'room_id')::bigint = $2::bigint
+      AND (s.session -> 'slot' ->> 'weekday')::int = $3::int
+      AND (s.session -> 'slot' ->> 'start')::int < $4::int
+      AND (s.session -> 'slot' ->> 'end')::int > $5::int
+) AS clash
+`
+
+type ClassInRoomParams struct {
+	Day         pgtype.Date `json:"day"`
+	FacilityID  int64       `json:"facility_id"`
+	Weekday     int32       `json:"weekday"`
+	EndMinute   int32       `json:"end_minute"`
+	StartMinute int32       `json:"start_minute"`
+}
+
+// Whether a published timetable whose term covers the day has a class in the
+// room on that weekday (1 = Monday) overlapping [start_minute, end_minute).
+func (q *Queries) ClassInRoom(ctx context.Context, arg ClassInRoomParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classInRoom,
+		arg.Day,
+		arg.FacilityID,
+		arg.Weekday,
+		arg.EndMinute,
+		arg.StartMinute,
+	)
+	var clash bool
+	err := row.Scan(&clash)
+	return clash, err
+}
+
 const createFacility = `-- name: CreateFacility :one
 INSERT INTO facilities (name, code, capacity, is_laboratory)
 VALUES ($1, $2, $3, $4)
