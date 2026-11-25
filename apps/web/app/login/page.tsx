@@ -3,12 +3,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { api, errorMessage } from "../../lib/api";
 import type { Data, Session } from "../../lib/types";
 import { Button, ErrorBanner, Field, Input } from "../ui";
+import { TURNSTILE_SITE_KEY, Turnstile, type TurnstileHandle } from "./turnstile";
 
 const schema = z.object({
   email: z.email("Enter a valid email address."),
@@ -70,14 +71,26 @@ function LoginForm() {
     return () => clearTimeout(timer);
   }, [isSubmitting]);
 
+  const turnstile = useRef<TurnstileHandle>(null);
+  const [captcha, setCaptcha] = useState<string | undefined>();
+
   async function onSubmit(values: Values) {
     setError(undefined);
+    if (TURNSTILE_SITE_KEY && !captcha) {
+      setError("Complete the “I'm not a robot” check before signing in.");
+      return;
+    }
     try {
-      const body = await api<Data<Session>>("/api/session", { method: "POST", body: values });
+      const body = await api<Data<Session>>("/api/session", {
+        method: "POST",
+        body: TURNSTILE_SITE_KEY ? { ...values, turnstileToken: captcha } : values,
+      });
       queryClient.setQueryData(["session"], body.data);
       router.replace(safeNext(params.get("next")));
     } catch (err) {
       setError(errorMessage(err));
+      // Each token is good for one attempt; get a fresh one for the next.
+      if (TURNSTILE_SITE_KEY) turnstile.current?.reset();
     }
   }
 
@@ -92,6 +105,7 @@ function LoginForm() {
       <Field label="Password" htmlFor="password" error={errors.password?.message}>
         <Input id="password" type="password" autoComplete="current-password" aria-invalid={!!errors.password} {...register("password")} />
       </Field>
+      {TURNSTILE_SITE_KEY ? <Turnstile ref={turnstile} onToken={setCaptcha} /> : null}
       <Button type="submit" disabled={isSubmitting} className="w-full">
         {isSubmitting ? "Signing in…" : "Sign in"}
       </Button>

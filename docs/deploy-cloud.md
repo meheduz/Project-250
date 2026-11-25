@@ -81,6 +81,15 @@ backups. Use the Pro plan for anything real; it includes daily backups.
    - `CAMPUSFLOW_APP_ORIGIN`: the public address, e.g.
      `https://project-250.vercel.app` or your own domain. CSRF checks and
      `__Host-` secure cookies depend on it.
+   - Optional, the "I'm not a robot" check on the login page (Cloudflare
+     Turnstile, free, no card): in the Cloudflare dashboard open
+     **Turnstile → Add widget**, add your public hostname (and `localhost`
+     for local testing), choose **Managed**, then set
+     `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (the site key) and
+     `TURNSTILE_SECRET_KEY` (the secret key, mark it **Sensitive**). With
+     either left empty the check is skipped, so you can deploy first and add
+     the keys later. The site key is built into the page, so redeploy after
+     changing it.
 3. Redeploy after setting them.
 
 Vercel Authentication (Deployment Protection) is on by default for
