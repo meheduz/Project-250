@@ -126,6 +126,8 @@ func (w *Worker) process(ctx context.Context, job queuedb.ClaimJobRow) error {
 		return outcome(job, rows, err)
 	case errors.Is(err, solver.ErrStopped):
 		return w.fail(store, job, fmt.Sprintf("no timetable found within the %s time limit", w.config.JobTimeout))
+	case errors.Is(err, solver.ErrGaveUp):
+		return w.fail(store, job, "the search stopped before finding a timetable or proving there is none: add rooms or periods, or relax faculty availability, and try again")
 	case errors.Is(err, solver.ErrNoSolution):
 		return w.fail(store, job, "no timetable satisfies every rule: add slots or rooms, or relax faculty unavailability")
 	default:
