@@ -76,10 +76,8 @@ function LoginForm() {
 
   async function onSubmit(values: Values) {
     setError(undefined);
-    if (TURNSTILE_SITE_KEY && !captcha) {
-      setError("Complete the “I'm not a robot” check before signing in.");
-      return;
-    }
+    // Wait quietly until the robot check has passed.
+    if (TURNSTILE_SITE_KEY && !captcha) return;
     try {
       const body = await api<Data<Session>>("/api/session", {
         method: "POST",
