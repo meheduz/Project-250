@@ -63,3 +63,25 @@ RETURNING id, user_id::text AS user_id, weekday, start_minute, end_minute;
 
 -- name: RemoveAvailability :execrows
 DELETE FROM faculty_availability WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)::text::uuid;
+
+-- name: GetPreference :one
+SELECT user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight, updated_at
+FROM faculty_preferences WHERE user_id = sqlc.arg(user_id)::text::uuid;
+
+-- name: SetPreference :one
+INSERT INTO faculty_preferences (user_id, preferred_weekdays, preferred_start, preferred_end, weight)
+VALUES (sqlc.arg(user_id)::text::uuid, sqlc.arg(preferred_weekdays)::smallint[], sqlc.narg(preferred_start), sqlc.narg(preferred_end), sqlc.arg(weight))
+ON CONFLICT (user_id) DO UPDATE SET preferred_weekdays = EXCLUDED.preferred_weekdays,
+    preferred_start = EXCLUDED.preferred_start, preferred_end = EXCLUDED.preferred_end,
+    weight = EXCLUDED.weight, updated_at = now()
+RETURNING user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight, updated_at;
+
+-- name: ClearPreference :execrows
+DELETE FROM faculty_preferences WHERE user_id = sqlc.arg(user_id)::text::uuid;
+
+-- name: ListTermPreferences :many
+-- The preferences of every teacher with an offering in the term.
+SELECT user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight
+FROM faculty_preferences
+WHERE user_id IN (SELECT faculty_id FROM course_offerings WHERE term_id = sqlc.arg(term_id))
+ORDER BY user_id;

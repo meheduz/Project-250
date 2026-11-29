@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +132,19 @@ func TestModules(t *testing.T) {
 	a.want(http.StatusForbidden, http.MethodGet, availability, student, nil)
 	a.want(http.StatusForbidden, http.MethodGet, "/faculty", teacher, nil)
 
+	// Soft preferences: only the teacher or a scheduler may set them.
+	preferences := "/faculty/" + teacherID + "/preferences"
+	if a.want(http.StatusOK, http.MethodGet, preferences, teacher, nil)["data"] != nil {
+		t.Fatal("a teacher without preferences should get null")
+	}
+	a.want(http.StatusBadRequest, http.MethodPut, preferences, teacher, obj{"preferred_start": 600})
+	a.want(http.StatusBadRequest, http.MethodPut, preferences, teacher, obj{"preferred_weekdays": []int{8}})
+	a.want(http.StatusForbidden, http.MethodPut, preferences, student, obj{"preferred_weekdays": []int{1}})
+	saved := data(a.want(http.StatusOK, http.MethodPut, preferences, teacher, obj{"preferred_weekdays": []int{2}, "preferred_start": 480, "preferred_end": 600, "weight": 3}))
+	if saved["weight"].(float64) != 3 || len(saved["preferred_weekdays"].([]any)) != 1 {
+		t.Fatalf("preferences not saved: %v", saved)
+	}
+
 	// Generation from the term's data respects rooms and availability.
 	room := a.id("/facilities", root, obj{"code": "R-1", "name": "Room 1", "capacity": 40})
 	small := a.id("/facilities", root, obj{"code": "R-2", "name": "Cupboard", "capacity": 2})
@@ -141,6 +155,13 @@ func TestModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	var stored []byte
+	if err := pool.QueryRow(context.Background(), `SELECT request FROM schedule_jobs WHERE id = $1`, int64(queued["id"].(float64))).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), `"preferred_weekdays": [2]`) || !strings.Contains(string(stored), `"weight": 3`) {
+		t.Fatalf("the term's job request lacks the teacher's preferences: %s", stored)
+	}
 	if _, err := worker.New(pool, worker.Config{}).RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}

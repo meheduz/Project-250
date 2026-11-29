@@ -177,6 +177,13 @@ export function limitSource(row: { max_weekly_sessions: number | null; departmen
   if (row.department_max_weekly_sessions !== null && row.weekly_limit === row.department_max_weekly_sessions && row.max_weekly_sessions !== row.weekly_limit) return "department";
   return "own";
 }
+export type Preference = {
+  user_id: string;
+  preferred_weekdays: number[];
+  preferred_start: number | null;
+  preferred_end: number | null;
+  weight: number;
+};
 export type AvailabilityWindow = { id: number; weekday: number; start_minute: number; end_minute: number };
 export type Exam = {
   id: number;

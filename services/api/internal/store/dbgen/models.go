@@ -129,6 +129,15 @@ type FacultyAvailability struct {
 	EndMinute   int32       `json:"end_minute"`
 }
 
+type FacultyPreference struct {
+	UserID            pgtype.UUID        `json:"user_id"`
+	PreferredWeekdays []int16            `json:"preferred_weekdays"`
+	PreferredStart    pgtype.Int4        `json:"preferred_start"`
+	PreferredEnd      pgtype.Int4        `json:"preferred_end"`
+	Weight            int32              `json:"weight"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
 type FacultyProfile struct {
 	UserID            pgtype.UUID `json:"user_id"`
 	MaxWeeklySessions int32       `json:"max_weekly_sessions"`

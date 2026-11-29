@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../../lib/api";
 import { campusWeek, clock, minutesOf, weekdayName } from "../../../lib/format";
+import { preferenceBody, preferenceForm } from "../../../lib/preferences";
 import { useList } from "../../../lib/query";
 import { useSession } from "../../../lib/session";
-import { hasRole, limitSource, schedulerRoles, teachingRoles, type AvailabilityWindow, type Data, type Department, type Teacher, type User } from "../../../lib/types";
+import { hasRole, limitSource, schedulerRoles, teachingRoles, type AvailabilityWindow, type Data, type Preference, type Department, type Teacher, type User } from "../../../lib/types";
 import { RecordForm } from "../../forms";
 import { Records } from "../../resource";
 import { Loading, PageHeader, Select } from "../../ui";
@@ -66,6 +67,29 @@ function DepartmentLimit() {
   );
 }
 
+// Preferences are soft: the timetable may break them, but each class outside
+// them costs the timetable penalty points, so the solver avoids it when it can.
+function Preferences({ user }: { user: string }) {
+  const path = `/faculty/${user}/preferences`;
+  const preference = useQuery({ queryKey: [path], queryFn: () => api<Data<Preference | null>>(path).then((b) => b.data) });
+  if (preference.isPending) return null;
+  return (
+    <RecordForm
+      key={`pref-${user}-${preference.data?.weight ?? 0}-${preference.data?.preferred_weekdays.join(",") ?? ""}`}
+      title="Teaching preferences"
+      submitLabel="Save preferences"
+      fields={[
+        ...campusWeek.map((day) => ({ name: `day${day}`, label: `Prefer ${weekdayName(day)}`, type: "checkbox" as const })),
+        { name: "start", label: "Prefer from", type: "time", optional: true, hint: "Leave both times empty for any time of day." },
+        { name: "end", label: "Prefer until", type: "time", optional: true },
+        { name: "weight", label: "How much it matters (1 to 10)", type: "number" },
+      ]}
+      initial={preferenceForm(preference.data)}
+      submit={(values) => ({ path, method: "PUT", body: preferenceBody(values) })}
+    />
+  );
+}
+
 function Availability() {
   const session = useSession().data;
   const scheduler = hasRole(session?.role, schedulerRoles);
@@ -116,6 +140,7 @@ function Availability() {
               submit={(body) => ({ path: `/faculty/${user}/workload`, method: "PUT", body })}
             />
           ) : null}
+          <Preferences user={user} />
           <RecordForm
             key={`add-${user}`}
             title="Add a window"

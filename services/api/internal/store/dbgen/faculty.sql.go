@@ -67,6 +67,46 @@ func (q *Queries) AssignedSessions(ctx context.Context, arg AssignedSessionsPara
 	return total, err
 }
 
+const clearPreference = `-- name: ClearPreference :execrows
+DELETE FROM faculty_preferences WHERE user_id = $1::text::uuid
+`
+
+func (q *Queries) ClearPreference(ctx context.Context, userID string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearPreference, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getPreference = `-- name: GetPreference :one
+SELECT user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight, updated_at
+FROM faculty_preferences WHERE user_id = $1::text::uuid
+`
+
+type GetPreferenceRow struct {
+	UserID            string             `json:"user_id"`
+	PreferredWeekdays []int16            `json:"preferred_weekdays"`
+	PreferredStart    pgtype.Int4        `json:"preferred_start"`
+	PreferredEnd      pgtype.Int4        `json:"preferred_end"`
+	Weight            int32              `json:"weight"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetPreference(ctx context.Context, userID string) (GetPreferenceRow, error) {
+	row := q.db.QueryRow(ctx, getPreference, userID)
+	var i GetPreferenceRow
+	err := row.Scan(
+		&i.UserID,
+		&i.PreferredWeekdays,
+		&i.PreferredStart,
+		&i.PreferredEnd,
+		&i.Weight,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTeacher = `-- name: GetTeacher :one
 SELECT u.id::text AS id, u.full_name, r.name AS role, u.is_active
 FROM users u JOIN roles r ON r.id = u.role_id
@@ -217,6 +257,48 @@ func (q *Queries) ListTermAvailability(ctx context.Context, termID int64) ([]Lis
 	return items, nil
 }
 
+const listTermPreferences = `-- name: ListTermPreferences :many
+SELECT user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight
+FROM faculty_preferences
+WHERE user_id IN (SELECT faculty_id FROM course_offerings WHERE term_id = $1)
+ORDER BY user_id
+`
+
+type ListTermPreferencesRow struct {
+	UserID            string      `json:"user_id"`
+	PreferredWeekdays []int16     `json:"preferred_weekdays"`
+	PreferredStart    pgtype.Int4 `json:"preferred_start"`
+	PreferredEnd      pgtype.Int4 `json:"preferred_end"`
+	Weight            int32       `json:"weight"`
+}
+
+// The preferences of every teacher with an offering in the term.
+func (q *Queries) ListTermPreferences(ctx context.Context, termID int64) ([]ListTermPreferencesRow, error) {
+	rows, err := q.db.Query(ctx, listTermPreferences, termID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTermPreferencesRow{}
+	for rows.Next() {
+		var i ListTermPreferencesRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.PreferredWeekdays,
+			&i.PreferredStart,
+			&i.PreferredEnd,
+			&i.Weight,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeAvailability = `-- name: RemoveAvailability :execrows
 DELETE FROM faculty_availability WHERE id = $1 AND user_id = $2::text::uuid
 `
@@ -265,6 +347,52 @@ type SetMaxSessionsParams struct {
 func (q *Queries) SetMaxSessions(ctx context.Context, arg SetMaxSessionsParams) error {
 	_, err := q.db.Exec(ctx, setMaxSessions, arg.UserID, arg.MaxWeeklySessions)
 	return err
+}
+
+const setPreference = `-- name: SetPreference :one
+INSERT INTO faculty_preferences (user_id, preferred_weekdays, preferred_start, preferred_end, weight)
+VALUES ($1::text::uuid, $2::smallint[], $3, $4, $5)
+ON CONFLICT (user_id) DO UPDATE SET preferred_weekdays = EXCLUDED.preferred_weekdays,
+    preferred_start = EXCLUDED.preferred_start, preferred_end = EXCLUDED.preferred_end,
+    weight = EXCLUDED.weight, updated_at = now()
+RETURNING user_id::text AS user_id, preferred_weekdays, preferred_start, preferred_end, weight, updated_at
+`
+
+type SetPreferenceParams struct {
+	UserID            string      `json:"user_id"`
+	PreferredWeekdays []int16     `json:"preferred_weekdays"`
+	PreferredStart    pgtype.Int4 `json:"preferred_start"`
+	PreferredEnd      pgtype.Int4 `json:"preferred_end"`
+	Weight            int32       `json:"weight"`
+}
+
+type SetPreferenceRow struct {
+	UserID            string             `json:"user_id"`
+	PreferredWeekdays []int16            `json:"preferred_weekdays"`
+	PreferredStart    pgtype.Int4        `json:"preferred_start"`
+	PreferredEnd      pgtype.Int4        `json:"preferred_end"`
+	Weight            int32              `json:"weight"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) SetPreference(ctx context.Context, arg SetPreferenceParams) (SetPreferenceRow, error) {
+	row := q.db.QueryRow(ctx, setPreference,
+		arg.UserID,
+		arg.PreferredWeekdays,
+		arg.PreferredStart,
+		arg.PreferredEnd,
+		arg.Weight,
+	)
+	var i SetPreferenceRow
+	err := row.Scan(
+		&i.UserID,
+		&i.PreferredWeekdays,
+		&i.PreferredStart,
+		&i.PreferredEnd,
+		&i.Weight,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const termWeeklyLimits = `-- name: TermWeeklyLimits :many

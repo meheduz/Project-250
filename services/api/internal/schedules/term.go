@@ -107,6 +107,20 @@ func (s *Service) TermRequest(ctx context.Context, termID int64, grid Grid) (job
 			}
 		}
 	}
+	preferences, err := s.q.ListTermPreferences(ctx, termID)
+	if err != nil {
+		return request, err
+	}
+	for _, p := range preferences {
+		preference := domain.Preference{FacultyID: p.UserID, Weight: int(p.Weight)}
+		for _, day := range p.PreferredWeekdays {
+			preference.PreferredWeekdays = append(preference.PreferredWeekdays, int(day))
+		}
+		if p.PreferredStart.Valid && p.PreferredEnd.Valid {
+			preference.PreferredStart, preference.PreferredEnd = int(p.PreferredStart.Int32), int(p.PreferredEnd.Int32)
+		}
+		request.Preferences = append(request.Preferences, preference)
+	}
 	return request, nil
 }
 
