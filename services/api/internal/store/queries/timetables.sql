@@ -35,3 +35,24 @@ UPDATE timetables
 SET status = 'published', published_by = sqlc.arg(publisher), published_at = now(), updated_at = now()
 WHERE id = sqlc.arg(id) AND status = 'approved'
 RETURNING *;
+
+-- name: BookingsOverTimetable :many
+-- Bookings made before publication that a timetable's classes would land on:
+-- same room, a day inside the term, and the same weekday and minutes in
+-- campus time. Exams are included. At most 5, to name in the error.
+SELECT r.id, f.code AS room_code, r.starts_at, r.purpose
+FROM timetables t
+JOIN academic_terms a ON a.id = t.term_id
+CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+JOIN facility_reservations r ON r.facility_id = (s.session -> 'slot' ->> 'room_id')::bigint
+JOIN facilities f ON f.id = r.facility_id
+WHERE t.id = sqlc.arg(timetable_id)
+  AND (r.starts_at AT TIME ZONE sqlc.arg(zone)::text)::date BETWEEN a.starts_on AND a.ends_on
+  AND r.ends_at > now()
+  AND EXTRACT(ISODOW FROM r.starts_at AT TIME ZONE sqlc.arg(zone)::text)::int = (s.session -> 'slot' ->> 'weekday')::int
+  AND (EXTRACT(HOUR FROM r.starts_at AT TIME ZONE sqlc.arg(zone)::text) * 60 + EXTRACT(MINUTE FROM r.starts_at AT TIME ZONE sqlc.arg(zone)::text))::int < (s.session -> 'slot' ->> 'end')::int
+  AND CASE WHEN (r.ends_at AT TIME ZONE sqlc.arg(zone)::text)::date > (r.starts_at AT TIME ZONE sqlc.arg(zone)::text)::date THEN 1440
+           ELSE (EXTRACT(HOUR FROM r.ends_at AT TIME ZONE sqlc.arg(zone)::text) * 60 + EXTRACT(MINUTE FROM r.ends_at AT TIME ZONE sqlc.arg(zone)::text))::int END
+      > (s.session -> 'slot' ->> 'start')::int
+ORDER BY r.starts_at
+LIMIT 5;

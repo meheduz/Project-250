@@ -217,6 +217,9 @@ func (s *Service) Publish(ctx context.Context, actor string, id int64) (Timetabl
 	if current.Status != "approved" {
 		return Timetable{}, ErrWrongStatus
 	}
+	if err := s.checkBookings(ctx, q, id); err != nil {
+		return Timetable{}, err
+	}
 	if _, err := q.ArchivePublishedTimetable(ctx, current.TermID); err != nil {
 		return Timetable{}, err
 	}
@@ -236,6 +239,34 @@ func (s *Service) Publish(ctx context.Context, actor string, id int64) (Timetabl
 	}
 	s.announce(ctx, row.TermID)
 	return timetableFrom(row)
+}
+
+// BookingClashError names room bookings that a timetable's classes would
+// land on. They must be moved or cancelled before it is published.
+type BookingClashError struct{ Bookings []string }
+
+func (e BookingClashError) Error() string {
+	return "the timetable puts classes on existing room bookings; move or cancel them first: " + strings.Join(e.Bookings, "; ")
+}
+
+func (s *Service) checkBookings(ctx context.Context, q *dbgen.Queries, id int64) error {
+	zone := "UTC"
+	if s.Location != nil {
+		zone = s.Location.String()
+	}
+	rows, err := q.BookingsOverTimetable(ctx, dbgen.BookingsOverTimetableParams{TimetableID: id, Zone: zone})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	clash := BookingClashError{}
+	for _, row := range rows {
+		when := row.StartsAt.Time
+		if s.Location != nil {
+			when = when.In(s.Location)
+		}
+		clash.Bookings = append(clash.Bookings, fmt.Sprintf("booking %d in %s at %s (%s)", row.ID, row.RoomCode, when.Format("Mon 2 Jan 15:04"), row.Purpose))
+	}
+	return clash
 }
 
 // announce tells the term's teachers and enrolled students that their timetable

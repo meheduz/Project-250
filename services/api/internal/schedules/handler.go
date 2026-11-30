@@ -148,6 +148,8 @@ func timetableError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrJobNotCompleted), errors.Is(err, ErrTimetableExists), errors.Is(err, ErrWrongStatus):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.As(err, new(BookingClashError)):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrOwnDraft):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrNoteRequired):

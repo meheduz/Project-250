@@ -44,6 +44,8 @@ type Service struct {
 	db DB
 	// Notify, if set, tells teachers when a timetable is published.
 	Notify *notifications.Notifier
+	// Location is the campus time zone the timetable's periods are in.
+	Location *time.Location
 }
 
 func NewService(db DB) *Service { return &Service{q: dbgen.New(db), db: db} }

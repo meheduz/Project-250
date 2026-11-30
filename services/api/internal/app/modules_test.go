@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -177,7 +178,29 @@ func TestModules(t *testing.T) {
 	}
 	draft := a.id("/timetables", hod, obj{"job_id": queued["id"]})
 	a.want(http.StatusOK, http.MethodPost, "/timetables/"+itoa(draft)+"/approve", root, obj{})
+	// A booking made earlier on a class's weekly time blocks publishing
+	// until it is moved: the first Monday and Tuesday of the term, 09:00.
+	monday := time.Date(year, 1, 10, 9, 0, 0, 0, time.UTC)
+	for monday.Weekday() != time.Monday {
+		monday = monday.AddDate(0, 0, 1)
+	}
+	var early []int
+	for _, at := range []time.Time{monday, monday.AddDate(0, 0, 1)} {
+		early = append(early, a.id("/facilities/"+itoa(room)+"/reservations", root, obj{"starts_at": at, "ends_at": at.Add(time.Hour), "purpose": "Workshop"}))
+	}
+	if msg := a.want(http.StatusConflict, http.MethodPost, "/timetables/"+itoa(draft)+"/publish", root, obj{})["error"]; !strings.Contains(fmt.Sprint(msg), "R-1") {
+		t.Fatalf("publish should name the clashing booking: %v", msg)
+	}
+	for _, id := range early {
+		a.want(http.StatusNoContent, http.MethodDelete, "/reservations/"+itoa(id), root, nil)
+	}
 	a.want(http.StatusOK, http.MethodPost, "/timetables/"+itoa(draft)+"/publish", root, obj{})
+	// An exam may not take a room during a class, nor sit the section
+	// during one of its classes, in any room.
+	big := a.id("/facilities", root, obj{"code": "H-1", "name": "Exam hall", "capacity": 200})
+	for _, at := range []time.Time{monday.AddDate(0, 0, 7), monday.AddDate(0, 0, 8)} {
+		a.want(http.StatusConflict, http.MethodPost, "/exams", hod, obj{"offering_id": offeringID, "facility_id": big, "starts_at": at, "ends_at": at.Add(time.Hour)})
+	}
 	if a.count("/notifications", teacher) != 1 {
 		t.Fatal("teacher was not told about the timetable")
 	}
@@ -268,11 +291,11 @@ func TestModules(t *testing.T) {
 
 	// Reports and audit.
 	report := "/reports/rooms?hours_per_day=8&from=" + day(5, 1) + "&to=" + day(5, 2)
-	// One room is booked for two hours; the other has no bookings at all.
+	// One room is booked for two hours; the others have no bookings at all.
 	idle := a.id("/facilities", root, obj{"code": "R-3", "name": "Idle", "capacity": 10})
 	opens := time.Date(year, 5, 1, 13, 0, 0, 0, time.UTC)
 	a.id("/facilities/"+itoa(room)+"/reservations", teacher, obj{"starts_at": opens, "ends_at": opens.Add(2 * time.Hour), "purpose": "Seminar"})
-	booked := map[int]float64{room: 2, idle: 0}
+	booked := map[int]float64{room: 2, idle: 0, big: 0}
 	rows := a.want(http.StatusOK, http.MethodGet, report, hod, nil)["data"].([]any)
 	if len(rows) != len(booked) {
 		t.Fatalf("room report: %v", rows)

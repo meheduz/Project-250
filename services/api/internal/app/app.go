@@ -91,6 +91,7 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 		notifier = notifications.NewNotifier(pool)
 		scheduleService = schedules.NewService(pool)
 		scheduleService.Notify = notifier
+		scheduleService.Location = cfg.Location
 	} else {
 		log.Print("CAMPUSFLOW_DATABASE_URL is not set: keeping data in memory, it will be lost on restart")
 	}
@@ -184,7 +185,7 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			calendar.NewHandler(pool, cfg.Location).Routes(authenticated, api, feedLimit.Middleware())
 			imports.NewHandler(pool).Routes(authenticated, httpapi.RequireRole(slices.Concat(httpx.Schedulers, []string{"facility_manager"})...))
 			faculty.NewHandler(pool).Routes(authenticated, scheduler)
-			exams.NewHandler(pool, notifier).Routes(authenticated, scheduler, admin)
+			exams.NewHandler(pool, notifier, cfg.Location).Routes(authenticated, scheduler, admin)
 			inventory.NewHandler(pool, notifier).Routes(authenticated, manager)
 			maintenance.NewHandler(pool, notifier).Routes(authenticated)
 			notifications.NewHandler(pool).Routes(authenticated, admin)

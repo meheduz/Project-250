@@ -42,3 +42,16 @@ JOIN course_offerings o ON o.id = $1
 LEFT JOIN student_profiles sp ON sp.user_id = u.id
 WHERE u.is_active AND (u.id = o.faculty_id
     OR (r.name = 'student' AND (sp.section_id IS NULL OR sp.section_id = o.section_id)));
+
+-- name: ExamRooms :many
+-- Active rooms big enough for the exam with no booking in its time, smallest
+-- first. The row locks keep two concurrent allocations from picking the
+-- same room.
+SELECT f.id FROM facilities f
+WHERE f.is_active AND f.capacity >= sqlc.arg(students)::int
+  AND NOT EXISTS (
+    SELECT 1 FROM facility_reservations r
+    WHERE r.facility_id = f.id AND r.starts_at < sqlc.arg(ends_at) AND r.ends_at > sqlc.arg(starts_at)
+  )
+ORDER BY f.capacity, f.id
+FOR UPDATE OF f;

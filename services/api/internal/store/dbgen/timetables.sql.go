@@ -24,6 +24,65 @@ func (q *Queries) ArchivePublishedTimetable(ctx context.Context, termID int64) (
 	return result.RowsAffected(), nil
 }
 
+const bookingsOverTimetable = `-- name: BookingsOverTimetable :many
+SELECT r.id, f.code AS room_code, r.starts_at, r.purpose
+FROM timetables t
+JOIN academic_terms a ON a.id = t.term_id
+CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+JOIN facility_reservations r ON r.facility_id = (s.session -> 'slot' ->> 'room_id')::bigint
+JOIN facilities f ON f.id = r.facility_id
+WHERE t.id = $1
+  AND (r.starts_at AT TIME ZONE $2::text)::date BETWEEN a.starts_on AND a.ends_on
+  AND r.ends_at > now()
+  AND EXTRACT(ISODOW FROM r.starts_at AT TIME ZONE $2::text)::int = (s.session -> 'slot' ->> 'weekday')::int
+  AND (EXTRACT(HOUR FROM r.starts_at AT TIME ZONE $2::text) * 60 + EXTRACT(MINUTE FROM r.starts_at AT TIME ZONE $2::text))::int < (s.session -> 'slot' ->> 'end')::int
+  AND CASE WHEN (r.ends_at AT TIME ZONE $2::text)::date > (r.starts_at AT TIME ZONE $2::text)::date THEN 1440
+           ELSE (EXTRACT(HOUR FROM r.ends_at AT TIME ZONE $2::text) * 60 + EXTRACT(MINUTE FROM r.ends_at AT TIME ZONE $2::text))::int END
+      > (s.session -> 'slot' ->> 'start')::int
+ORDER BY r.starts_at
+LIMIT 5
+`
+
+type BookingsOverTimetableParams struct {
+	TimetableID int64  `json:"timetable_id"`
+	Zone        string `json:"zone"`
+}
+
+type BookingsOverTimetableRow struct {
+	ID       int64              `json:"id"`
+	RoomCode string             `json:"room_code"`
+	StartsAt pgtype.Timestamptz `json:"starts_at"`
+	Purpose  string             `json:"purpose"`
+}
+
+// Bookings made before publication that a timetable's classes would land on:
+// same room, a day inside the term, and the same weekday and minutes in
+// campus time. Exams are included. At most 5, to name in the error.
+func (q *Queries) BookingsOverTimetable(ctx context.Context, arg BookingsOverTimetableParams) ([]BookingsOverTimetableRow, error) {
+	rows, err := q.db.Query(ctx, bookingsOverTimetable, arg.TimetableID, arg.Zone)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BookingsOverTimetableRow{}
+	for rows.Next() {
+		var i BookingsOverTimetableRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoomCode,
+			&i.StartsAt,
+			&i.Purpose,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createTimetable = `-- name: CreateTimetable :one
 INSERT INTO timetables (job_id, term_id, sessions, score, created_by)
 VALUES ($1, $2, $3, $4, $5)

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"campusflow/services/api/internal/facilities"
 	"campusflow/services/api/internal/httpx"
 	"campusflow/services/api/internal/notifications"
 	"campusflow/services/api/internal/store/dbgen"
@@ -20,10 +21,12 @@ type Handler struct {
 	pool   *pgxpool.Pool
 	q      *dbgen.Queries
 	notify *notifications.Notifier
+	// location is the campus time zone the timetable's periods are in.
+	location *time.Location
 }
 
-func NewHandler(pool *pgxpool.Pool, notify *notifications.Notifier) *Handler {
-	return &Handler{pool: pool, q: dbgen.New(pool), notify: notify}
+func NewHandler(pool *pgxpool.Pool, notify *notifications.Notifier, location *time.Location) *Handler {
+	return &Handler{pool: pool, q: dbgen.New(pool), notify: notify, location: location}
 }
 
 // Routes shows published exams to everyone and drafts to schedulers.
@@ -75,6 +78,16 @@ func (h *Handler) create(c *gin.Context) {
 	httpx.Reply(c, http.StatusCreated, item, err)
 }
 
+// roomClass reports whether the published timetable has a class in the room
+// during [start, end).
+func (h *Handler) roomClass(ctx context.Context, q *dbgen.Queries, room int64, start, end time.Time) (bool, error) {
+	return facilities.ClassClash(h.location, start, end, func(at facilities.ClassTime) (bool, error) {
+		return q.ClassInRoom(ctx, dbgen.ClassInRoomParams{
+			Day: at.Day, FacilityID: room, Weekday: at.Weekday, StartMinute: at.StartMinute, EndMinute: at.EndMinute,
+		})
+	})
+}
+
 // schedule books the room and records the exam in one transaction.
 func (h *Handler) schedule(ctx context.Context, actor string, in input) (dbgen.CreateExamRow, error) {
 	var exam dbgen.CreateExamRow
@@ -95,31 +108,44 @@ func (h *Handler) schedule(ctx context.Context, actor string, in input) (dbgen.C
 		}
 		facilityID := in.FacilityID
 		if facilityID == 0 {
-			// Pick the smallest suitable free room. The row lock makes the
-			// selection safe when two exam allocations run concurrently.
-			row := tx.QueryRow(ctx, `
-				SELECT f.id, f.name, f.capacity, f.is_laboratory
-				FROM facilities f
-				WHERE f.is_active AND f.capacity >= $1
-				  AND NOT EXISTS (
-					SELECT 1 FROM facility_reservations r
-					WHERE r.facility_id = f.id AND r.starts_at < $3 AND r.ends_at > $2
-				  )
-				ORDER BY f.capacity, f.id
-				FOR UPDATE OF f LIMIT 1`, candidate.StudentCount, starts, ends)
-			var roomID int64
-			var roomName string
-			var capacity int32
-			var laboratory bool
-			if err := row.Scan(&roomID, &roomName, &capacity, &laboratory); err == pgx.ErrNoRows {
-				return httpx.Conflict("no suitable room is available for this exam")
-			} else if err != nil {
+			// The smallest suitable room with no booking and no class then.
+			rooms, err := q.ExamRooms(ctx, dbgen.ExamRoomsParams{Students: candidate.StudentCount, StartsAt: starts, EndsAt: ends})
+			if err != nil {
 				return err
 			}
-			facilityID = roomID
-			_ = roomName
-			_ = capacity
-			_ = laboratory
+			for _, room := range rooms {
+				clash, err := h.roomClass(ctx, q, room, in.StartsAt, in.EndsAt)
+				if err != nil {
+					return err
+				}
+				if !clash {
+					facilityID = room
+					break
+				}
+			}
+			if facilityID == 0 {
+				return httpx.Conflict("no suitable room is free for this exam")
+			}
+		} else {
+			clash, err := h.roomClass(ctx, q, facilityID, in.StartsAt, in.EndsAt)
+			if err != nil {
+				return err
+			}
+			if clash {
+				return httpx.Conflict("the room has a class at that time in the published timetable")
+			}
+		}
+		// The section cannot sit an exam during one of its own classes.
+		clash, err := facilities.ClassClash(h.location, in.StartsAt, in.EndsAt, func(at facilities.ClassTime) (bool, error) {
+			return q.SectionClassAt(ctx, dbgen.SectionClassAtParams{
+				Day: at.Day, SectionID: candidate.SectionID, Weekday: at.Weekday, StartMinute: at.StartMinute, EndMinute: at.EndMinute,
+			})
+		})
+		if err != nil {
+			return err
+		}
+		if clash {
+			return httpx.Conflict("the section has a class at that time in the published timetable")
 		}
 		if _, err := q.LockFacility(ctx, facilityID); err != nil {
 			if err == pgx.ErrNoRows {

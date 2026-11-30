@@ -109,6 +109,46 @@ func (q *Queries) ExamCandidate(ctx context.Context, id int64) (ExamCandidateRow
 	return i, err
 }
 
+const examRooms = `-- name: ExamRooms :many
+SELECT f.id FROM facilities f
+WHERE f.is_active AND f.capacity >= $1::int
+  AND NOT EXISTS (
+    SELECT 1 FROM facility_reservations r
+    WHERE r.facility_id = f.id AND r.starts_at < $2 AND r.ends_at > $3
+  )
+ORDER BY f.capacity, f.id
+FOR UPDATE OF f
+`
+
+type ExamRoomsParams struct {
+	Students int32              `json:"students"`
+	EndsAt   pgtype.Timestamptz `json:"ends_at"`
+	StartsAt pgtype.Timestamptz `json:"starts_at"`
+}
+
+// Active rooms big enough for the exam with no booking in its time, smallest
+// first. The row locks keep two concurrent allocations from picking the
+// same room.
+func (q *Queries) ExamRooms(ctx context.Context, arg ExamRoomsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, examRooms, arg.Students, arg.EndsAt, arg.StartsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getExam = `-- name: GetExam :one
 SELECT id, offering_id, section_id, reservation_id, status, starts_at FROM exams WHERE id = $1 FOR UPDATE
 `
