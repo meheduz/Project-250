@@ -56,3 +56,9 @@ WHERE t.id = sqlc.arg(timetable_id)
       > (s.session -> 'slot' ->> 'start')::int
 ORDER BY r.starts_at
 LIMIT 5;
+
+-- name: UpdateDraftSessions :one
+-- A manual change to a draft; reviewed timetables cannot change.
+UPDATE timetables SET sessions = sqlc.arg(sessions), score = sqlc.arg(score), updated_at = now()
+WHERE id = sqlc.arg(id) AND status = 'draft'
+RETURNING *;

@@ -12,3 +12,6 @@ SELECT id, term_id, requested_by, status, error, attempts, created_at, started_a
 FROM schedule_jobs
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: GetScheduleJobRequest :one
+SELECT request FROM schedule_jobs WHERE id = $1;

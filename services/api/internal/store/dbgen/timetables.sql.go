@@ -320,3 +320,38 @@ func (q *Queries) ReviewTimetable(ctx context.Context, arg ReviewTimetableParams
 	)
 	return i, err
 }
+
+const updateDraftSessions = `-- name: UpdateDraftSessions :one
+UPDATE timetables SET sessions = $1, score = $2, updated_at = now()
+WHERE id = $3 AND status = 'draft'
+RETURNING id, job_id, term_id, status, sessions, score, created_by, reviewed_by, reviewed_at, review_note, published_by, published_at, created_at, updated_at
+`
+
+type UpdateDraftSessionsParams struct {
+	Sessions []byte `json:"sessions"`
+	Score    int32  `json:"score"`
+	ID       int64  `json:"id"`
+}
+
+// A manual change to a draft; reviewed timetables cannot change.
+func (q *Queries) UpdateDraftSessions(ctx context.Context, arg UpdateDraftSessionsParams) (Timetable, error) {
+	row := q.db.QueryRow(ctx, updateDraftSessions, arg.Sessions, arg.Score, arg.ID)
+	var i Timetable
+	err := row.Scan(
+		&i.ID,
+		&i.JobID,
+		&i.TermID,
+		&i.Status,
+		&i.Sessions,
+		&i.Score,
+		&i.CreatedBy,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewNote,
+		&i.PublishedBy,
+		&i.PublishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}

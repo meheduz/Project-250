@@ -169,13 +169,13 @@ func New(ctx context.Context, cfg config.Config) (*gin.Engine, func(), error) {
 			schedulers := authenticated.Group("", httpapi.RequireRole(schedules.SchedulerRoles...))
 			if pool == nil {
 				schedules.UnavailableRoutes(schedulers)
-				schedules.UnavailableReviewRoutes(authenticated.Group("", httpapi.RequireRole(schedules.ReviewerRoles...)))
+				schedules.UnavailableReviewRoutes(authenticated.Group("", httpapi.RequireRole(schedules.ApproverRoles...)), authenticated.Group("", httpapi.RequireRole(schedules.ReviewerRoles...)))
 				schedules.UnavailablePublicRoutes(authenticated)
 				return
 			}
 			handler := schedules.NewHandler(scheduleService)
 			handler.Routes(schedulers)
-			handler.ReviewRoutes(authenticated.Group("", httpapi.RequireRole(schedules.ReviewerRoles...)))
+			handler.ReviewRoutes(authenticated.Group("", httpapi.RequireRole(schedules.ApproverRoles...)), authenticated.Group("", httpapi.RequireRole(schedules.ReviewerRoles...)))
 			handler.PublicRoutes(authenticated)
 
 			academic.NewHandler(pool).Routes(authenticated, admin, scheduler)

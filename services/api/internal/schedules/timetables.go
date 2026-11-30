@@ -10,14 +10,20 @@ import (
 	"time"
 
 	"campusflow/services/api/internal/store/dbgen"
+	"campusflow/services/scheduler/domain"
+	"campusflow/services/scheduler/jobs"
 	"campusflow/services/scheduler/solver"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// ReviewerRoles may approve, reject and publish timetables.
+// ReviewerRoles may publish timetables.
 var ReviewerRoles = []string{"super_admin", "department_admin"}
+
+// ApproverRoles may approve or reject drafts: the reviewers and heads of
+// department, who oversee their department's schedule.
+var ApproverRoles = []string{"super_admin", "department_admin", "hod"}
 
 var (
 	ErrTimetableNotFound = errors.New("timetable not found")
@@ -182,6 +188,46 @@ func (s *Service) Review(ctx context.Context, actor, actorRole string, id int64,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Someone else reviewed it between the read and the update.
+		return Timetable{}, ErrWrongStatus
+	}
+	if err != nil {
+		return Timetable{}, err
+	}
+	return timetableFrom(row)
+}
+
+// MoveSession moves one session of a draft to another slot after checking
+// every hard rule against the request the draft was generated from, and
+// recomputes the draft's score.
+func (s *Service) MoveSession(ctx context.Context, id int64, index int, slot domain.Slot) (Timetable, error) {
+	current, err := s.GetTimetable(ctx, id)
+	if err != nil {
+		return Timetable{}, err
+	}
+	if current.Status != "draft" {
+		return Timetable{}, ErrWrongStatus
+	}
+	stored, err := s.q.GetScheduleJobRequest(ctx, current.JobID)
+	if err != nil {
+		return Timetable{}, err
+	}
+	var request jobs.Request
+	if err := json.Unmarshal(stored, &request); err != nil {
+		return Timetable{}, fmt.Errorf("decode job %d request: %w", current.JobID, err)
+	}
+	sessions := append([]solver.Assignment(nil), current.Sessions...)
+	if err := solver.CheckMove(request.SolverRequest(), sessions, index, slot); err != nil {
+		return Timetable{}, err
+	}
+	sessions[index].Slot = slot
+	body, err := json.Marshal(sessions)
+	if err != nil {
+		return Timetable{}, err
+	}
+	row, err := s.q.UpdateDraftSessions(ctx, dbgen.UpdateDraftSessionsParams{
+		ID: id, Sessions: body, Score: int32(solver.Score(request.SolverRequest(), sessions)),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Timetable{}, ErrWrongStatus
 	}
 	if err != nil {

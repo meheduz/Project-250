@@ -90,6 +90,17 @@ func (q *Queries) GetScheduleJob(ctx context.Context, id int64) (GetScheduleJobR
 	return i, err
 }
 
+const getScheduleJobRequest = `-- name: GetScheduleJobRequest :one
+SELECT request FROM schedule_jobs WHERE id = $1
+`
+
+func (q *Queries) GetScheduleJobRequest(ctx context.Context, id int64) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getScheduleJobRequest, id)
+	var request []byte
+	err := row.Scan(&request)
+	return request, err
+}
+
 const listScheduleJobs = `-- name: ListScheduleJobs :many
 SELECT id, term_id, requested_by, status, error, attempts, created_at, started_at, finished_at
 FROM schedule_jobs

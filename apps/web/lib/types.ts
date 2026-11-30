@@ -16,6 +16,8 @@ export const userAdminRoles: Role[] = ["super_admin", "department_admin", "hod"]
 export const schedulerRoles: Role[] = ["super_admin", "department_admin", "hod"];
 export const userCreatorRoles: Role[] = ["super_admin", "department_admin"];
 export const reviewerRoles: Role[] = ["super_admin", "department_admin"];
+// approverRoles may approve or reject drafts; only reviewerRoles publish.
+export const approverRoles: Role[] = ["super_admin", "department_admin", "hod"];
 export const facilityManagerRoles: Role[] = ["super_admin", "department_admin", "facility_manager"];
 export const reportRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
 // Roles that can run at least one kind of CSV import; the API decides which.
