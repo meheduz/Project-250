@@ -350,13 +350,40 @@ paths:
         '200': { description: Timetable, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /timetables/{id}/sessions/{index}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: index, in: path, required: true, schema: { type: integer }, description: Position of the session in the draft }
+    put:
+      tags: [Timetables]
+      summary: Move one session of a draft to another slot
+      description: >-
+        Schedulers only, drafts only. The move is checked against every hard rule
+        (teacher, section and room clashes, availability, capacity, lab rooms)
+        and the draft's soft score is recomputed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [weekday, start_minute]
+              properties:
+                weekday: { type: integer, minimum: 1, maximum: 7 }
+                start_minute: { type: integer }
+                facility_id: { type: integer, format: int64 }
+      responses:
+        '200': { description: Updated draft, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The move breaks a hard rule, or the timetable is not a draft }
   /timetables/{id}/approve:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
     post:
       tags: [Timetables]
       summary: Approve a draft
-      description: Needs super_admin or department_admin. Only a super admin may approve a draft they created.
+      description: Needs super_admin, department_admin or hod. Only a super admin may approve a draft they created.
       responses:
         '200': { description: Approved, content: { application/json: { schema: { $ref: '#/components/schemas/TimetableResponse' } } } }
         '403': { description: Wrong role, or approving your own draft }
@@ -927,6 +954,40 @@ paths:
         '204': { description: Done }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /faculty/{user}/preferences:
+    parameters:
+      - { name: user, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Faculty]
+      summary: Get a teacher's soft timetable preferences
+      responses:
+        '200': { description: OK, or data null when none are set }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Faculty]
+      summary: Set preferences (the teacher themself or a scheduler)
+      description: Soft wishes. The solver tries to honour them, weighted by weight, but never breaks a hard rule for them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                preferred_weekdays: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, maxItems: 7 }
+                preferred_start: { type: integer, description: Minutes after midnight }
+                preferred_end: { type: integer }
+                weight: { type: integer, minimum: 1, maximum: 10, default: 1 }
+      responses:
+        '200': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Faculty]
+      summary: Clear preferences
+      responses:
+        '204': { description: Done }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /terms/{id}/generate:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
