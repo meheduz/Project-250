@@ -2,11 +2,13 @@
 package faculty
 
 import (
+	"errors"
 	"net/http"
 
 	"campusflow/services/api/internal/httpx"
 	"campusflow/services/api/internal/store/dbgen"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -23,13 +25,77 @@ func (h *Handler) Routes(router *gin.RouterGroup, scheduler gin.HandlerFunc) {
 	router.GET("/faculty/:user/availability", h.list)
 	router.POST("/faculty/:user/availability", h.add)
 	router.DELETE("/faculty/:user/availability/:id", h.remove)
+	router.GET("/faculty/:user/preferences", h.preference)
+	router.PUT("/faculty/:user/preferences", h.setPreference)
+	router.DELETE("/faculty/:user/preferences", h.clearPreference)
+}
+
+// preference returns the teacher's soft preferences, or null when none are set.
+func (h *Handler) preference(c *gin.Context) {
+	user, ok := owner(c)
+	if !ok {
+		return
+	}
+	item, err := h.q.GetPreference(c.Request.Context(), user)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusOK, gin.H{"data": nil})
+		return
+	}
+	httpx.Reply(c, http.StatusOK, item, err)
+}
+
+// setPreference records which days and hours a teacher would rather teach.
+// The timetable solver treats them as soft: it may break them, at a cost of
+// weight points per class.
+func (h *Handler) setPreference(c *gin.Context) {
+	user, ok := owner(c)
+	if !ok {
+		return
+	}
+	in, ok := httpx.Bind[struct {
+		PreferredWeekdays []int16 `json:"preferred_weekdays" binding:"max=7,unique,dive,min=1,max=7"`
+		PreferredStart    *int32  `json:"preferred_start" binding:"omitempty,min=0,max=1439"`
+		PreferredEnd      *int32  `json:"preferred_end" binding:"omitempty,min=1,max=1440"`
+		Weight            int32   `json:"weight" binding:"omitempty,min=1,max=10"`
+	}](c)
+	if !ok {
+		return
+	}
+	if (in.PreferredStart == nil) != (in.PreferredEnd == nil) {
+		httpx.Fail(c, httpx.Invalid("give both a start and an end for preferred hours, or neither"))
+		return
+	}
+	if in.PreferredStart != nil && *in.PreferredEnd <= *in.PreferredStart {
+		httpx.Fail(c, httpx.Invalid("preferred hours must end after they start"))
+		return
+	}
+	if in.Weight == 0 {
+		in.Weight = 1
+	}
+	params := dbgen.SetPreferenceParams{UserID: user, PreferredWeekdays: in.PreferredWeekdays, Weight: in.Weight}
+	if params.PreferredWeekdays == nil {
+		params.PreferredWeekdays = []int16{}
+	}
+	if in.PreferredStart != nil {
+		params.PreferredStart = pgtype.Int4{Int32: *in.PreferredStart, Valid: true}
+		params.PreferredEnd = pgtype.Int4{Int32: *in.PreferredEnd, Valid: true}
+	}
+	item, err := h.q.SetPreference(c.Request.Context(), params)
+	httpx.Reply(c, http.StatusOK, item, err)
+}
+
+func (h *Handler) clearPreference(c *gin.Context) {
+	if user, ok := owner(c); ok {
+		_, err := h.q.ClearPreference(c.Request.Context(), user)
+		httpx.Done(c, 1, err)
+	}
 }
 
 // owner returns the teacher in the path if the caller may act for them.
 func owner(c *gin.Context) (string, bool) {
 	user := c.Param("user")
 	if user != httpx.UserID(c) && !httpx.Is(c, httpx.Schedulers) {
-		httpx.Fail(c, httpx.Forbidden("you can only manage your own availability"))
+		httpx.Fail(c, httpx.Forbidden("you can only manage your own availability and preferences"))
 		return "", false
 	}
 	return user, true

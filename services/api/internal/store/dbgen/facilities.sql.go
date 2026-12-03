@@ -455,6 +455,45 @@ func (q *Queries) LockFacility(ctx context.Context, id int64) (int64, error) {
 	return id_2, err
 }
 
+const sectionClassAt = `-- name: SectionClassAt :one
+SELECT EXISTS (
+    SELECT 1
+    FROM timetables t
+    JOIN academic_terms a ON a.id = t.term_id
+    CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+    JOIN course_offerings o ON o.id = (s.session ->> 'offering_id')::bigint
+    WHERE t.status = 'published'
+      AND $1::date BETWEEN a.starts_on AND a.ends_on
+      AND o.section_id = $2::bigint
+      AND (s.session -> 'slot' ->> 'weekday')::int = $3::int
+      AND (s.session -> 'slot' ->> 'start')::int < $4::int
+      AND (s.session -> 'slot' ->> 'end')::int > $5::int
+) AS clash
+`
+
+type SectionClassAtParams struct {
+	Day         pgtype.Date `json:"day"`
+	SectionID   int64       `json:"section_id"`
+	Weekday     int32       `json:"weekday"`
+	EndMinute   int32       `json:"end_minute"`
+	StartMinute int32       `json:"start_minute"`
+}
+
+// Whether a published timetable whose term covers the day gives the section a
+// class on that weekday overlapping [start_minute, end_minute).
+func (q *Queries) SectionClassAt(ctx context.Context, arg SectionClassAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sectionClassAt,
+		arg.Day,
+		arg.SectionID,
+		arg.Weekday,
+		arg.EndMinute,
+		arg.StartMinute,
+	)
+	var clash bool
+	err := row.Scan(&clash)
+	return clash, err
+}
+
 const updateFacility = `-- name: UpdateFacility :one
 UPDATE facilities SET name = $2, code = $3, capacity = $4, is_laboratory = $5, is_active = $6
 WHERE id = $1

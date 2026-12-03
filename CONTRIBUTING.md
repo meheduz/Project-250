@@ -36,3 +36,13 @@ Use a short imperative subject and a conventional prefix:
 - Are database changes represented by an ordered migration?
 - Is sensitive data excluded from logs and responses?
 - Does the change preserve backward compatibility or document the migration?
+
+## New tables
+
+Migration 018 turns on row-level security for every table and gives the app's roles (`campus_api`, `campus_worker`) one permissive policy, `campusflow_app`. A migration that creates a table must do the same for it:
+
+```sql
+ALTER TABLE my_table ENABLE ROW LEVEL SECURITY;
+-- only where the roles exist (see 018 for the guarded form)
+CREATE POLICY campusflow_app ON my_table TO campus_api, campus_worker USING (true) WITH CHECK (true);
+```

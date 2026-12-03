@@ -7,8 +7,10 @@ import { useState } from "react";
 import { ApiError, api, errorMessage } from "../../../../lib/api";
 import { useTermName } from "../../../../lib/query";
 import { useSession } from "../../../../lib/session";
-import { hasRole, reviewerRoles, type Data, type Timetable } from "../../../../lib/types";
-import { Button, Card, ErrorBanner, Field, Loading, PageHeader, Textarea } from "../../../ui";
+import { campusWeek, clock, minutesOf, sectionName, weekdayName } from "../../../../lib/format";
+import { useList } from "../../../../lib/query";
+import { approverRoles, hasRole, reviewerRoles, schedulerRoles, type Data, type Facility, type Offering, type Timetable } from "../../../../lib/types";
+import { Button, Card, ErrorBanner, Field, Input, Loading, PageHeader, Select, Textarea } from "../../../ui";
 import { PenaltyNote, TimetableGrid } from "../grid";
 import { TimetableStatusBadge } from "../status";
 
@@ -35,9 +37,10 @@ function ReviewPanel({ timetable }: { timetable: Timetable }) {
   });
 
   const role = session.data?.role;
-  if (!hasRole(role, reviewerRoles)) {
-    return timetable.status === "draft" ? <p className="text-sm text-slate-500">Waiting for a super admin or department admin to review it.</p> : null;
+  if (!hasRole(role, approverRoles)) {
+    return timetable.status === "draft" ? <p className="text-sm text-slate-500">Waiting for an admin or head of department to review it.</p> : null;
   }
+  const publisher = hasRole(role, reviewerRoles);
   const ownDraft = timetable.created_by === session.data?.user_id && role !== "super_admin";
 
   return (
@@ -85,7 +88,8 @@ function ReviewPanel({ timetable }: { timetable: Timetable }) {
         </form>
       ) : null}
 
-      {timetable.status === "approved" ? (
+      {timetable.status === "approved" && !publisher ? <p className="text-sm text-slate-500">Approved. A super admin or department admin publishes it.</p> : null}
+      {timetable.status === "approved" && publisher ? (
         <div className="space-y-3">
           <p className="text-sm text-slate-500">Publishing shows it to everyone and archives the timetable currently published for {termName(timetable.term_id)}, if any.</p>
           <Button
@@ -117,9 +121,108 @@ function ReviewPanel({ timetable }: { timetable: Timetable }) {
   );
 }
 
+// MovePanel lets a scheduler move one session of a draft. The API checks
+// every hard rule (rooms, teachers, sections, availability, capacity) and
+// recomputes the penalty score.
+function MovePanel({ timetable }: { timetable: Timetable }) {
+  const queryClient = useQueryClient();
+  const offerings = useList<Offering>(`/offerings?term_id=${timetable.term_id}`).data ?? [];
+  const rooms = useList<Facility>("/facilities").data ?? [];
+  const sessions = timetable.sessions ?? [];
+  const [index, setIndex] = useState(0);
+  const current = sessions[index]?.slot;
+  const [day, setDay] = useState<number | null>(null);
+  const [from, setFrom] = useState("");
+  const [until, setUntil] = useState("");
+  const [room, setRoom] = useState<number | null>(null);
+  const move = useMutation({
+    mutationFn: () =>
+      api<Data<Timetable>>(`/timetables/${timetable.id}/sessions/${index}`, {
+        method: "PUT",
+        body: {
+          weekday: day ?? current?.weekday,
+          start: from ? minutesOf(from) : current?.start,
+          end: until ? minutesOf(until) : current?.end,
+          room_id: room ?? current?.room_id,
+        },
+      }),
+    onSuccess: (body) => {
+      queryClient.setQueryData(["timetable", String(timetable.id)], body.data);
+      setDay(null);
+      setFrom("");
+      setUntil("");
+      setRoom(null);
+    },
+  });
+  if (!current) return null;
+  const label = (i: number) => {
+    const item = sessions[i];
+    const offering = offerings.find((o) => o.id === item.offering_id);
+    const name = offering ? `${offering.course_code} · ${sectionName(offering)}` : `Offering ${item.offering_id}`;
+    return `${name} · ${weekdayName(item.slot.weekday)} ${clock(item.slot.start)}`;
+  };
+  return (
+    <Card className="mt-6 p-5">
+      <h2 className="mb-3 text-base font-semibold text-slate-900">Move a session</h2>
+      {move.error ? (
+        <div className="mb-3">
+          <ErrorBanner message={errorMessage(move.error)} />
+        </div>
+      ) : null}
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          move.mutate();
+        }}
+      >
+        <Field label="Session" htmlFor="move-session">
+          <Select id="move-session" value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+            {sessions.map((_, i) => (
+              <option key={i} value={i}>
+                {label(i)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Day" htmlFor="move-day">
+          <Select id="move-day" value={day ?? current.weekday} onChange={(event) => setDay(Number(event.target.value))}>
+            {campusWeek.map((d) => (
+              <option key={d} value={d}>
+                {weekdayName(d)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="From" htmlFor="move-from">
+            <Input id="move-from" type="time" value={from || clock(current.start)} onChange={(event) => setFrom(event.target.value)} />
+          </Field>
+          <Field label="Until" htmlFor="move-until">
+            <Input id="move-until" type="time" value={until || clock(current.end)} onChange={(event) => setUntil(event.target.value)} />
+          </Field>
+        </div>
+        <Field label="Room" htmlFor="move-room">
+          <Select id="move-room" value={room ?? current.room_id} onChange={(event) => setRoom(Number(event.target.value))}>
+            {rooms.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.code} · {r.name} ({r.capacity})
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Button type="submit" disabled={move.isPending}>
+          Move session
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
 export default function TimetablePage() {
   const { id } = useParams<{ id: string }>();
   const termName = useTermName();
+  const role = useSession().data?.role;
   const timetable = useQuery({
     queryKey: ["timetable", id],
     queryFn: () => api<Data<Timetable>>(`/timetables/${id}`).then((b) => b.data),
@@ -175,6 +278,7 @@ export default function TimetablePage() {
         </section>
         <aside>
           <ReviewPanel timetable={data} />
+          {data.status === "draft" && hasRole(role, schedulerRoles) ? <MovePanel timetable={data} /> : null}
         </aside>
       </div>
     </>

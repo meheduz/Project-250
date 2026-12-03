@@ -95,8 +95,9 @@ func TestTimetableReviewAndPublication(t *testing.T) {
 	first := f.draft(job, "hod")
 	f.expect(http.MethodPost, "/api/v1/timetables", "hod", `{"job_id":`+job+`}`, http.StatusConflict)
 
-	// Review needs a reviewer role, a note to reject, and the right status.
-	f.expect(http.MethodPost, first+"/approve", "hod", "", http.StatusForbidden)
+	// Review needs an approver role, someone other than the draft's author,
+	// a note to reject, and the right status.
+	f.expect(http.MethodPost, first+"/approve", "hod", "", http.StatusForbidden) // the HOD wrote it
 	f.expect(http.MethodPost, first+"/approve", "faculty", "", http.StatusForbidden)
 	f.expect(http.MethodPost, first+"/reject", "admin", `{"note":"  "}`, http.StatusBadRequest)
 	f.expect(http.MethodPost, first+"/publish", "admin", "", http.StatusConflict)
@@ -204,4 +205,28 @@ func TestConcurrentReviewersOnlyOneWins(t *testing.T) {
 	if published != 1 {
 		t.Fatalf("expected exactly one published timetable, got %d", published)
 	}
+}
+
+func TestDraftEditingAndHODApproval(t *testing.T) {
+	f := newTimetableFixture(t)
+	draft := f.draft(f.completedJob(), "admin")
+	first := data(f.expect(http.MethodGet, draft, "admin", "", http.StatusOK))["sessions"].([]any)[0].(map[string]any)
+	other := 3 - int(first["slot"].(map[string]any)["weekday"].(float64)) // the offering's other day
+	move := draft + "/sessions/0"
+
+	f.expect(http.MethodPut, move, "faculty", `{"weekday":3,"start":9,"end":10,"room_id":1}`, http.StatusForbidden)
+	f.expect(http.MethodPut, move, "hod", `{"weekday":`+itoa(other)+`,"start":11,"end":12,"room_id":1}`, http.StatusConflict)
+	f.expect(http.MethodPut, move, "hod", `{"weekday":9,"start":9,"end":10,"room_id":1}`, http.StatusConflict)
+	f.expect(http.MethodPut, draft+"/sessions/5", "hod", `{"weekday":3,"start":9,"end":10,"room_id":1}`, http.StatusConflict)
+	f.expect(http.MethodPut, draft+"/sessions/x", "hod", `{"weekday":3,"start":9,"end":10,"room_id":1}`, http.StatusBadRequest)
+	moved := data(f.expect(http.MethodPut, move, "hod", `{"weekday":3,"start":9,"end":10,"room_id":1}`, http.StatusOK))
+	if slot := moved["sessions"].([]any)[0].(map[string]any)["slot"].(map[string]any); slot["weekday"] != float64(3) {
+		t.Fatalf("session not moved: %v", slot)
+	}
+
+	// A head of department approves another person's draft; then it is fixed.
+	f.expect(http.MethodPost, draft+"/approve", "hod", "", http.StatusOK)
+	f.expect(http.MethodPut, move, "hod", `{"weekday":4,"start":9,"end":10,"room_id":1}`, http.StatusConflict)
+	f.expect(http.MethodPost, draft+"/publish", "hod", "", http.StatusForbidden)
+	f.expect(http.MethodPost, draft+"/publish", "admin", "", http.StatusOK)
 }

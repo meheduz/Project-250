@@ -162,14 +162,39 @@ func (p *PostgresStore) CreateReservation(ctx context.Context, item Reservation)
 const maxClassCheckDays = 31
 
 // checkClasses refuses a booking that overlaps a class the published
-// timetable puts in the same room. Timetable periods repeat every week of the
-// term, in campus time, so each day the booking touches is checked.
+// timetable puts in the same room.
 func (p *PostgresStore) checkClasses(ctx context.Context, q *dbgen.Queries, item Reservation) error {
-	location := p.Location
+	clash, err := ClassClash(p.Location, item.StartsAt, item.EndsAt, func(at ClassTime) (bool, error) {
+		return q.ClassInRoom(ctx, dbgen.ClassInRoomParams{
+			Day: at.Day, FacilityID: item.FacilityID, Weekday: at.Weekday, StartMinute: at.StartMinute, EndMinute: at.EndMinute,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	if clash {
+		return ErrClassClash
+	}
+	return nil
+}
+
+// ClassTime is one campus day of a booking: the date, its weekday
+// (1 = Monday) and the minutes of that day the booking covers.
+type ClassTime struct {
+	Day                    pgtype.Date
+	Weekday                int32
+	StartMinute, EndMinute int32
+}
+
+// ClassClash splits [start, end) into campus days and asks clash about each
+// until one reports a class. Timetable periods repeat every week of the term,
+// in campus time, so each day the booking touches is checked. A nil location
+// means UTC.
+func ClassClash(location *time.Location, start, end time.Time, clash func(ClassTime) (bool, error)) (bool, error) {
 	if location == nil {
 		location = time.UTC
 	}
-	start, end := item.StartsAt.In(location), item.EndsAt.In(location)
+	start, end = start.In(location), end.In(location)
 	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, location)
 	for i := 0; i < maxClassCheckDays && day.Before(end); i++ {
 		next := day.AddDate(0, 0, 1)
@@ -187,22 +212,18 @@ func (p *PostgresStore) checkClasses(ctx context.Context, q *dbgen.Queries, item
 		if weekday == 0 {
 			weekday = 7
 		}
-		clash, err := q.ClassInRoom(ctx, dbgen.ClassInRoomParams{
+		found, err := clash(ClassTime{
 			Day:         pgtype.Date{Time: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC), Valid: true},
-			FacilityID:  item.FacilityID,
 			Weekday:     weekday,
 			StartMinute: int32(from),
 			EndMinute:   int32(until),
 		})
-		if err != nil {
-			return err
-		}
-		if clash {
-			return ErrClassClash
+		if err != nil || found {
+			return found, err
 		}
 		day = next
 	}
-	return nil
+	return false, nil
 }
 
 func (p *PostgresStore) GetReservation(ctx context.Context, id int64) (Reservation, error) {

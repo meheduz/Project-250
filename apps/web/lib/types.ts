@@ -16,6 +16,8 @@ export const userAdminRoles: Role[] = ["super_admin", "department_admin", "hod"]
 export const schedulerRoles: Role[] = ["super_admin", "department_admin", "hod"];
 export const userCreatorRoles: Role[] = ["super_admin", "department_admin"];
 export const reviewerRoles: Role[] = ["super_admin", "department_admin"];
+// approverRoles may approve or reject drafts; only reviewerRoles publish.
+export const approverRoles: Role[] = ["super_admin", "department_admin", "hod"];
 export const facilityManagerRoles: Role[] = ["super_admin", "department_admin", "facility_manager"];
 export const reportRoles: Role[] = ["super_admin", "department_admin", "hod", "facility_manager"];
 // Roles that can run at least one kind of CSV import; the API decides which.
@@ -177,6 +179,13 @@ export function limitSource(row: { max_weekly_sessions: number | null; departmen
   if (row.department_max_weekly_sessions !== null && row.weekly_limit === row.department_max_weekly_sessions && row.max_weekly_sessions !== row.weekly_limit) return "department";
   return "own";
 }
+export type Preference = {
+  user_id: string;
+  preferred_weekdays: number[];
+  preferred_start: number | null;
+  preferred_end: number | null;
+  weight: number;
+};
 export type AvailabilityWindow = { id: number; weekday: number; start_minute: number; end_minute: number };
 export type Exam = {
   id: number;

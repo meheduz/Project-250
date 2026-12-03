@@ -2,7 +2,9 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +133,19 @@ func TestModules(t *testing.T) {
 	a.want(http.StatusForbidden, http.MethodGet, availability, student, nil)
 	a.want(http.StatusForbidden, http.MethodGet, "/faculty", teacher, nil)
 
+	// Soft preferences: only the teacher or a scheduler may set them.
+	preferences := "/faculty/" + teacherID + "/preferences"
+	if a.want(http.StatusOK, http.MethodGet, preferences, teacher, nil)["data"] != nil {
+		t.Fatal("a teacher without preferences should get null")
+	}
+	a.want(http.StatusBadRequest, http.MethodPut, preferences, teacher, obj{"preferred_start": 600})
+	a.want(http.StatusBadRequest, http.MethodPut, preferences, teacher, obj{"preferred_weekdays": []int{8}})
+	a.want(http.StatusForbidden, http.MethodPut, preferences, student, obj{"preferred_weekdays": []int{1}})
+	saved := data(a.want(http.StatusOK, http.MethodPut, preferences, teacher, obj{"preferred_weekdays": []int{2}, "preferred_start": 480, "preferred_end": 600, "weight": 3}))
+	if saved["weight"].(float64) != 3 || len(saved["preferred_weekdays"].([]any)) != 1 {
+		t.Fatalf("preferences not saved: %v", saved)
+	}
+
 	// Generation from the term's data respects rooms and availability.
 	room := a.id("/facilities", root, obj{"code": "R-1", "name": "Room 1", "capacity": 40})
 	small := a.id("/facilities", root, obj{"code": "R-2", "name": "Cupboard", "capacity": 2})
@@ -141,6 +156,13 @@ func TestModules(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	var stored []byte
+	if err := pool.QueryRow(context.Background(), `SELECT request FROM schedule_jobs WHERE id = $1`, int64(queued["id"].(float64))).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), `"preferred_weekdays": [2]`) || !strings.Contains(string(stored), `"weight": 3`) {
+		t.Fatalf("the term's job request lacks the teacher's preferences: %s", stored)
+	}
 	if _, err := worker.New(pool, worker.Config{}).RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +178,29 @@ func TestModules(t *testing.T) {
 	}
 	draft := a.id("/timetables", hod, obj{"job_id": queued["id"]})
 	a.want(http.StatusOK, http.MethodPost, "/timetables/"+itoa(draft)+"/approve", root, obj{})
+	// A booking made earlier on a class's weekly time blocks publishing
+	// until it is moved: the first Monday and Tuesday of the term, 09:00.
+	monday := time.Date(year, 1, 10, 9, 0, 0, 0, time.UTC)
+	for monday.Weekday() != time.Monday {
+		monday = monday.AddDate(0, 0, 1)
+	}
+	var early []int
+	for _, at := range []time.Time{monday, monday.AddDate(0, 0, 1)} {
+		early = append(early, a.id("/facilities/"+itoa(room)+"/reservations", root, obj{"starts_at": at, "ends_at": at.Add(time.Hour), "purpose": "Workshop"}))
+	}
+	if msg := a.want(http.StatusConflict, http.MethodPost, "/timetables/"+itoa(draft)+"/publish", root, obj{})["error"]; !strings.Contains(fmt.Sprint(msg), "R-1") {
+		t.Fatalf("publish should name the clashing booking: %v", msg)
+	}
+	for _, id := range early {
+		a.want(http.StatusNoContent, http.MethodDelete, "/reservations/"+itoa(id), root, nil)
+	}
 	a.want(http.StatusOK, http.MethodPost, "/timetables/"+itoa(draft)+"/publish", root, obj{})
+	// An exam may not take a room during a class, nor sit the section
+	// during one of its classes, in any room.
+	big := a.id("/facilities", root, obj{"code": "H-1", "name": "Exam hall", "capacity": 200})
+	for _, at := range []time.Time{monday.AddDate(0, 0, 7), monday.AddDate(0, 0, 8)} {
+		a.want(http.StatusConflict, http.MethodPost, "/exams", hod, obj{"offering_id": offeringID, "facility_id": big, "starts_at": at, "ends_at": at.Add(time.Hour)})
+	}
 	if a.count("/notifications", teacher) != 1 {
 		t.Fatal("teacher was not told about the timetable")
 	}
@@ -247,11 +291,11 @@ func TestModules(t *testing.T) {
 
 	// Reports and audit.
 	report := "/reports/rooms?hours_per_day=8&from=" + day(5, 1) + "&to=" + day(5, 2)
-	// One room is booked for two hours; the other has no bookings at all.
+	// One room is booked for two hours; the others have no bookings at all.
 	idle := a.id("/facilities", root, obj{"code": "R-3", "name": "Idle", "capacity": 10})
 	opens := time.Date(year, 5, 1, 13, 0, 0, 0, time.UTC)
 	a.id("/facilities/"+itoa(room)+"/reservations", teacher, obj{"starts_at": opens, "ends_at": opens.Add(2 * time.Hour), "purpose": "Seminar"})
-	booked := map[int]float64{room: 2, idle: 0}
+	booked := map[int]float64{room: 2, idle: 0, big: 0}
 	rows := a.want(http.StatusOK, http.MethodGet, report, hod, nil)["data"].([]any)
 	if len(rows) != len(booked) {
 		t.Fatalf("room report: %v", rows)

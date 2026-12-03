@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"strconv"
 
+	"campusflow/services/scheduler/domain"
 	"campusflow/services/scheduler/jobs"
+	"campusflow/services/scheduler/solver"
 	"github.com/gin-gonic/gin"
 )
 
@@ -32,13 +34,39 @@ func (h *Handler) Routes(router *gin.RouterGroup) {
 	router.POST("/timetables", h.createTimetable)
 	router.GET("/timetables", h.listTimetables)
 	router.GET("/timetables/:id", h.getTimetable)
+	router.PUT("/timetables/:id/sessions/:index", h.moveSession)
 }
 
-// ReviewRoutes expects router to already require login and a reviewer role.
-func (h *Handler) ReviewRoutes(router *gin.RouterGroup) {
-	router.POST("/timetables/:id/approve", h.review(true))
-	router.POST("/timetables/:id/reject", h.review(false))
-	router.POST("/timetables/:id/publish", h.publish)
+// ReviewRoutes expects approvers to require login and an approver role, and
+// publishers a reviewer role.
+func (h *Handler) ReviewRoutes(approvers, publishers *gin.RouterGroup) {
+	approvers.POST("/timetables/:id/approve", h.review(true))
+	approvers.POST("/timetables/:id/reject", h.review(false))
+	publishers.POST("/timetables/:id/publish", h.publish)
+}
+
+// moveSession changes where one session of a draft takes place.
+func (h *Handler) moveSession(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	index, err := strconv.Atoi(c.Param("index"))
+	if err != nil || index < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "session index must be a whole number"})
+		return
+	}
+	var slot domain.Slot
+	if err := c.ShouldBindJSON(&slot); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "body must be a slot: weekday, start, end, room_id"})
+		return
+	}
+	timetable, err := h.service.MoveSession(c.Request.Context(), id, index, slot)
+	if err != nil {
+		timetableError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": timetable})
 }
 
 // PublicRoutes expects router to require login only: every signed-in user may
@@ -57,13 +85,14 @@ func UnavailableRoutes(router *gin.RouterGroup) {
 	router.POST("/timetables", unavailable)
 	router.GET("/timetables", unavailable)
 	router.GET("/timetables/:id", unavailable)
+	router.PUT("/timetables/:id/sessions/:index", unavailable)
 }
 
 // UnavailableReviewRoutes mirrors ReviewRoutes without a database.
-func UnavailableReviewRoutes(router *gin.RouterGroup) {
-	router.POST("/timetables/:id/approve", unavailable)
-	router.POST("/timetables/:id/reject", unavailable)
-	router.POST("/timetables/:id/publish", unavailable)
+func UnavailableReviewRoutes(approvers, publishers *gin.RouterGroup) {
+	approvers.POST("/timetables/:id/approve", unavailable)
+	approvers.POST("/timetables/:id/reject", unavailable)
+	publishers.POST("/timetables/:id/publish", unavailable)
 }
 
 // UnavailablePublicRoutes mirrors PublicRoutes without a database.
@@ -147,6 +176,10 @@ func timetableError(c *gin.Context, err error) {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrTimetableNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrJobNotCompleted), errors.Is(err, ErrTimetableExists), errors.Is(err, ErrWrongStatus):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, solver.ErrBadMove):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.As(err, new(BookingClashError)):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrOwnDraft):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})

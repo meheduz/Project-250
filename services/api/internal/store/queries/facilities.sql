@@ -76,3 +76,20 @@ SELECT EXISTS (
       AND (s.session -> 'slot' ->> 'start')::int < sqlc.arg(end_minute)::int
       AND (s.session -> 'slot' ->> 'end')::int > sqlc.arg(start_minute)::int
 ) AS clash;
+
+-- name: SectionClassAt :one
+-- Whether a published timetable whose term covers the day gives the section a
+-- class on that weekday overlapping [start_minute, end_minute).
+SELECT EXISTS (
+    SELECT 1
+    FROM timetables t
+    JOIN academic_terms a ON a.id = t.term_id
+    CROSS JOIN LATERAL jsonb_array_elements(t.sessions) AS s(session)
+    JOIN course_offerings o ON o.id = (s.session ->> 'offering_id')::bigint
+    WHERE t.status = 'published'
+      AND sqlc.arg(day)::date BETWEEN a.starts_on AND a.ends_on
+      AND o.section_id = sqlc.arg(section_id)::bigint
+      AND (s.session -> 'slot' ->> 'weekday')::int = sqlc.arg(weekday)::int
+      AND (s.session -> 'slot' ->> 'start')::int < sqlc.arg(end_minute)::int
+      AND (s.session -> 'slot' ->> 'end')::int > sqlc.arg(start_minute)::int
+) AS clash;

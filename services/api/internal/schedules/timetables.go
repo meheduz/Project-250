@@ -10,14 +10,20 @@ import (
 	"time"
 
 	"campusflow/services/api/internal/store/dbgen"
+	"campusflow/services/scheduler/domain"
+	"campusflow/services/scheduler/jobs"
 	"campusflow/services/scheduler/solver"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// ReviewerRoles may approve, reject and publish timetables.
+// ReviewerRoles may publish timetables.
 var ReviewerRoles = []string{"super_admin", "department_admin"}
+
+// ApproverRoles may approve or reject drafts: the reviewers and heads of
+// department, who oversee their department's schedule.
+var ApproverRoles = []string{"super_admin", "department_admin", "hod"}
 
 var (
 	ErrTimetableNotFound = errors.New("timetable not found")
@@ -190,6 +196,46 @@ func (s *Service) Review(ctx context.Context, actor, actorRole string, id int64,
 	return timetableFrom(row)
 }
 
+// MoveSession moves one session of a draft to another slot after checking
+// every hard rule against the request the draft was generated from, and
+// recomputes the draft's score.
+func (s *Service) MoveSession(ctx context.Context, id int64, index int, slot domain.Slot) (Timetable, error) {
+	current, err := s.GetTimetable(ctx, id)
+	if err != nil {
+		return Timetable{}, err
+	}
+	if current.Status != "draft" {
+		return Timetable{}, ErrWrongStatus
+	}
+	stored, err := s.q.GetScheduleJobRequest(ctx, current.JobID)
+	if err != nil {
+		return Timetable{}, err
+	}
+	var request jobs.Request
+	if err := json.Unmarshal(stored, &request); err != nil {
+		return Timetable{}, fmt.Errorf("decode job %d request: %w", current.JobID, err)
+	}
+	sessions := append([]solver.Assignment(nil), current.Sessions...)
+	if err := solver.CheckMove(request.SolverRequest(), sessions, index, slot); err != nil {
+		return Timetable{}, err
+	}
+	sessions[index].Slot = slot
+	body, err := json.Marshal(sessions)
+	if err != nil {
+		return Timetable{}, err
+	}
+	row, err := s.q.UpdateDraftSessions(ctx, dbgen.UpdateDraftSessionsParams{
+		ID: id, Sessions: body, Score: int32(solver.Score(request.SolverRequest(), sessions)),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Timetable{}, ErrWrongStatus
+	}
+	if err != nil {
+		return Timetable{}, err
+	}
+	return timetableFrom(row)
+}
+
 // Publish makes an approved timetable the published one for its term,
 // archiving the previously published timetable in the same transaction.
 func (s *Service) Publish(ctx context.Context, actor string, id int64) (Timetable, error) {
@@ -217,6 +263,9 @@ func (s *Service) Publish(ctx context.Context, actor string, id int64) (Timetabl
 	if current.Status != "approved" {
 		return Timetable{}, ErrWrongStatus
 	}
+	if err := s.checkBookings(ctx, q, id); err != nil {
+		return Timetable{}, err
+	}
 	if _, err := q.ArchivePublishedTimetable(ctx, current.TermID); err != nil {
 		return Timetable{}, err
 	}
@@ -236,6 +285,34 @@ func (s *Service) Publish(ctx context.Context, actor string, id int64) (Timetabl
 	}
 	s.announce(ctx, row.TermID)
 	return timetableFrom(row)
+}
+
+// BookingClashError names room bookings that a timetable's classes would
+// land on. They must be moved or cancelled before it is published.
+type BookingClashError struct{ Bookings []string }
+
+func (e BookingClashError) Error() string {
+	return "the timetable puts classes on existing room bookings; move or cancel them first: " + strings.Join(e.Bookings, "; ")
+}
+
+func (s *Service) checkBookings(ctx context.Context, q *dbgen.Queries, id int64) error {
+	zone := "UTC"
+	if s.Location != nil {
+		zone = s.Location.String()
+	}
+	rows, err := q.BookingsOverTimetable(ctx, dbgen.BookingsOverTimetableParams{TimetableID: id, Zone: zone})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	clash := BookingClashError{}
+	for _, row := range rows {
+		when := row.StartsAt.Time
+		if s.Location != nil {
+			when = when.In(s.Location)
+		}
+		clash.Bookings = append(clash.Bookings, fmt.Sprintf("booking %d in %s at %s (%s)", row.ID, row.RoomCode, when.Format("Mon 2 Jan 15:04"), row.Purpose))
+	}
+	return clash
 }
 
 // announce tells the term's teachers and enrolled students that their timetable
