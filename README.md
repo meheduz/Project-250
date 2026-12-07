@@ -1,157 +1,37 @@
 # CampusFlow
 
-CampusFlow is a university operations platform. It runs the day-to-day work around teaching space and time: academic structure, faculty availability, room and lab bookings, exams, equipment, maintenance, and automatic timetable generation with review and publication.
-
-It sits beside a university's student information system (Banner, Workday, PeopleSoft, SITS and others) instead of replacing it, exchanging data through CSV import and export, calendar feeds and single sign-on.
-
-## Contents
-
-- [Features](#features)
-- [System design](#system-design)
-- [Architecture](#architecture)
-- [Repository layout](#repository-layout)
-- [Getting started](#getting-started)
-- [Working with other campus systems](#working-with-other-campus-systems)
-- [Deploying](#deploying)
-- [API](#api) · [Roles](#roles) · [Web app](#web-app) · [Database](#database) · [Scheduler](#scheduler)
-- [Status and known limitations](#status)
+CampusFlow is a university operations system: departments and courses, faculty availability, rooms and reservations, exams, equipment inventory, and timetable generation.
 
 ## Features
 
-| Area | What it covers |
+- Schools, departments and institutes
+- Programs by degree level, courses, and sections by admission session
+- Student enrolment by registration number
+- Faculty profiles, availability windows, and workload
+- Room and laboratory reservations with conflict checks
+- Exam scheduling and room allocation
+- Equipment inventory, checkout, and maintenance requests
+- Notifications, audit log, and usage reports
+- Timetable generation that rejects room, faculty, and section clashes
+
+## Stack
+
+| Part | Technology |
 | --- | --- |
-| Academic structure | Schools, departments and institutes; programs by degree level; courses; sections by admission session; terms and the academic calendar |
-| People | Users with six roles, student enrolment by registration number, faculty profiles, availability windows and workload limits |
-| Facilities | Rooms and laboratories, reservations with database-enforced conflict checks |
-| Timetabling | Constraint-based generation as background jobs, draft review, approval and publication, per-section weekly routines with PDF download |
-| Exams | Exam scheduling and room allocation |
-| Operations | Equipment inventory and checkout, maintenance requests, notifications and announcements |
-| Oversight | Append-only audit log and usage reports |
-| Integration | CSV import/export, iCalendar subscriptions, OpenID Connect single sign-on |
+| Web | Next.js, React, TypeScript, Tailwind CSS |
+| API | Go, Gin |
+| Scheduler | Go, run as a background worker |
+| Database | PostgreSQL (schema in `db/migrations`) |
+| Local services | Docker Compose |
 
-## System design
-
-### Goals and constraints
-
-- **Correctness over cleverness.** Double-booking a room, teacher or section must be impossible, not just unlikely. Conflicts are rejected by the database itself, not only by application code.
-- **One source of truth.** PostgreSQL holds every record. Services do not share mutable state in memory, so the API and worker can run as several instances.
-- **Slow work off the request path.** Timetable generation can take minutes, so it runs in a separate worker fed by a database-backed queue.
-- **Secure by default.** The browser never sees an API token, every permission is checked in the API, each process gets its own least-privilege database role, and secrets live in files rather than environment variables.
-- **Small to run.** A single `docker compose up` brings up the whole stack on one server; there is no message broker, cache or search cluster to operate.
-
-### Key decisions
-
-| Decision | Choice | Why |
-| --- | --- | --- |
-| Service shape | Modular monolith API + separate scheduling worker | Transactional workflows stay in one process and one database transaction; only the CPU-heavy solver is split out |
-| Job queue | PostgreSQL table claimed with `FOR UPDATE SKIP LOCKED` | No extra infrastructure; jobs are transactional with the rest of the data; several workers can run safely |
-| Conflict prevention | Exclusion constraint on room bookings (migration 005) plus solver hard constraints | Holds even with concurrent requests and multiple API instances |
-| Data access | Hand-written SQL compiled to Go with sqlc | Type-safe queries without an ORM; CI fails if generated code drifts |
-| Sessions | Signed JWT (HS256) in an httpOnly cookie held by the Next.js server, with server-side revocation and token versioning | Stateless checks, but logout, password changes and deactivation still take effect at once |
-| Web ↔ API | Next.js server acts as a backend-for-frontend proxy with an allowlist | Token stays server-side; CSRF and origin checks happen in one place |
-| Workflow state | Explicit status transitions (draft → approved → published → archived) checked in SQL | Two reviewers acting at once cannot both succeed; the loser gets 409 |
-
-### Scaling
-
-- **API**: stateless apart from PostgreSQL, so it scales horizontally behind the proxy. Login lockouts and revoked sessions are stored in the database, not in memory.
-- **Worker**: add more worker containers; `SKIP LOCKED` hands each job to exactly one of them. Each job has a time limit and a lease, so a crashed worker's job is retried (up to three attempts).
-- **Database**: the single scaling limit. Indexes cover the common lookups; read replicas and connection pooling (PgBouncer) are the next step if needed.
-- **Request limits**: bodies are capped at 1 MB (2 MB at the proxy) and solver requests are capped in size (offerings, slots, rooms, unavailability), so one request cannot tie up a worker.
-
-## Architecture
-
-### Components
-
-![CampusFlow architecture](docs/diagrams/architecture.svg)
-
-| Component | Technology | Responsibility |
-| --- | --- | --- |
-| Caddy | Caddy 2 | The only published service (80/443). Terminates TLS with automatic certificates, sets the real client address, limits request size |
-| Web app | Next.js, React, TypeScript, Tailwind CSS, TanStack Query | All pages; holds the session cookie and proxies an allowlist of API areas; SSO and calendar routes |
-| API | Go, Gin, pgx, sqlc | Authentication, authorization, validation, every domain workflow, audit logging, queueing timetable jobs |
-| Scheduler worker | Go | Claims queued jobs, runs the backtracking solver under a time limit, writes results back |
-| PostgreSQL | PostgreSQL 16 | Source of truth for all records, the job queue, sessions and lockouts, append-only audit log |
-| migrate | API binary, `migrate` command | Applies ordered SQL migrations as the schema owner, then exits |
-| backup | `pg_dump` | Daily dump to a volume, keeps 14 days |
-
-### API modules
-
-The API is a modular monolith organised by capability, under `services/api/internal/`:
-
-| Module | Owns |
-| --- | --- |
-| `auth`, `sso` | Passwords, sessions, tokens, lockouts, OpenID Connect sign-in |
-| `users` | Accounts and role assignment |
-| `academic` | Schools, departments, programs, courses, sections, terms, calendar, offerings, students |
-| `faculty` | Teaching availability and workload limits |
-| `facilities` | Rooms, laboratories and reservations |
-| `schedules` | Timetable jobs, drafts, review and publication |
-| `routine` | A section's weekly routine grid and its PDF |
-| `exams` | Exam schedules and room allocation |
-| `inventory`, `maintenance` | Equipment custody and loans; fault reports and their workflow |
-| `notifications` | Alerts and announcements |
-| `calendar` | Private iCalendar feeds |
-| `imports` | All-or-nothing CSV import and CSV export |
-| `analytics` | Usage reports |
-| `audit` | Record of every successful change |
-| `http`, `httpx`, `config`, `database`, `store` | Router and middleware, helpers, settings, migrations, generated queries |
-
-Each module exposes a handler that registers its routes under `/api/v1`. Modules talk to the database through sqlc-generated queries in `store/dbgen`, never through each other's tables directly.
-
-### Request flow
-
-![Request flow](docs/diagrams/request-flow.svg)
-
-Every request re-checks the account, so deactivating a user, changing a role or changing a password takes effect immediately.
-
-### Timetable generation flow
-
-![Timetable generation flow](docs/diagrams/timetable-flow.svg)
-
-Hard constraints (never violated): no room, teacher or section is booked twice at once; an offering's sessions fall on different days; rooms are large enough and are labs where needed; teachers are only booked when available. Soft constraints lower a timetable's score, such as more than three classes on the same day.
-
-### Data model
-
-![Data model](docs/diagrams/data-model.svg)
-
-The schema lives in `db/migrations` (`001`–`013`) and is applied in order. Notable database-level rules: overlapping bookings of a room are rejected by an exclusion constraint; only one timetable per term can be published; the audit log is append-only for the API's role.
-
-### Security architecture
-
-| Layer | Controls |
-| --- | --- |
-| Edge | TLS only, HSTS, request body limit, real client IP set by Caddy (client-sent `X-Forwarded-For` ignored) |
-| Web app | Token in an httpOnly, SameSite=Strict `__Host-` cookie; CSRF check via `Sec-Fetch-Site`/`Origin`; API allowlist; strict CSP, `frame-ancestors 'none'`, nosniff |
-| API | JWT with issuer, audience and expiry required; revocation on logout; token version bumped on password change; bcrypt with constant-time behaviour for unknown emails; 5-failure lockout; per-IP rate limit trusted only from the web container; role checks on every route; panic recovery without leaking details |
-| Database | Three roles: `campus_migrator` owns the schema, `campus_api` reads and writes rows only, `campus_worker` touches only the job queue; append-only audit log |
-| Runtime | Non-root containers, all capabilities dropped, read-only filesystems, `no-new-privileges`, memory and PID limits, distroless Go images; secrets as files under `/run/secrets` |
-| Supply chain | Pinned GitHub Actions, `govulncheck`, staticcheck, Dependabot, `npm ci --ignore-scripts` |
-
-### Deployment topology
-
-![Deployment topology](docs/diagrams/deployment.svg)
-
-A hosted alternative (Supabase for PostgreSQL, Render for the API and worker, Vercel for the web app) is described in [docs/deploy-cloud.md](docs/deploy-cloud.md).
-
-## Repository layout
+## Layout
 
 ```text
-apps/web/                 Next.js app: pages under app/(app), BFF routes under app/api, shared code in lib/
-services/api/             Go HTTP API
-  cmd/api/                entry point (serve, migrate, healthcheck)
-  internal/<module>/      one package per capability (see API modules)
-  internal/store/         SQL queries and sqlc-generated Go
-services/scheduler/       Go timetable worker
-  solver/                 constraint solver and validator
-  jobs/, worker/          job model, queue claiming and leases
-db/migrations/            ordered PostgreSQL schema
-db/init/                  database role setup on first start
-deploy/                   Caddyfile, CI compose file
-docs/                     architecture notes, OpenAPI spec, accessibility, cloud deployment
-scripts/                  secret generation, backup and restore test
-docker-compose.yml        production-shaped stack
-docker-compose.dev.yml    local ports for development
-render.yaml               hosted deployment blueprint
+apps/web/              Next.js dashboard
+services/api/          Go HTTP API
+services/scheduler/    Go timetable worker
+db/migrations/         PostgreSQL schema
+docs/                  Architecture notes and OpenAPI spec
 ```
 
 ## Getting started
