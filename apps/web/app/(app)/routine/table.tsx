@@ -6,7 +6,8 @@ import { Card } from "../../ui";
 // routines are pinned on department notice boards.
 export function RoutineTable({ routine }: { routine: Routine }) {
   return (
-    <Card className="overflow-x-auto">
+    <Card>
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={`Weekly routine of ${routine.section.label}`}>
       <table className="min-w-full border-collapse text-sm">
         <caption className="sr-only">
           Weekly routine of {routine.section.label}, {routine.term.name}
@@ -48,6 +49,7 @@ export function RoutineTable({ routine }: { routine: Routine }) {
           ))}
         </tbody>
       </table>
+      </div>
     </Card>
   );
 }

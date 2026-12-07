@@ -129,6 +129,15 @@ type FacultyAvailability struct {
 	EndMinute   int32
 }
 
+type FacultyPreference struct {
+	UserID            pgtype.UUID
+	PreferredWeekdays []int16
+	PreferredStart    pgtype.Int4
+	PreferredEnd      pgtype.Int4
+	Weight            int32
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type FacultyProfile struct {
 	UserID            pgtype.UUID
 	MaxWeeklySessions int32
