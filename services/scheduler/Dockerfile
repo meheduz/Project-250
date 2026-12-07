@@ -1,6 +1,6 @@
 # Timetable generation worker. Build from the repository root:
 #   docker build -f services/scheduler/Dockerfile .
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY services/scheduler/go.mod services/scheduler/go.sum ./
 RUN go mod download
