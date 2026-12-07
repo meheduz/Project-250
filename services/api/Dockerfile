@@ -1,7 +1,7 @@
 # Build from the repository root so the migrations and the scheduler module
 # (used for request validation) can be included:
 #   docker build -f services/api/Dockerfile .
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src/services/api
 COPY services/scheduler/go.mod services/scheduler/go.sum /src/services/scheduler/
 COPY services/api/go.mod services/api/go.sum ./
