@@ -15,7 +15,7 @@ x-hardened: &hardened
 services:
   postgres:
     <<: *hardened
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     # The entrypoint switches to the postgres user and fixes data ownership.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
@@ -167,7 +167,7 @@ services:
   # volume off this host, and check restores with scripts/restore-test.sh.
   backup:
     <<: *hardened
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     entrypoint: ["/bin/sh", "/backup.sh"]
     environment:
       PGHOST: postgres
